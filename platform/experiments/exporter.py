@@ -46,7 +46,8 @@ def metrics():
 
     for f in sorted(glob.glob(os.path.join(RESULTS, "*.json"))):
         try:
-            d = json.load(open(f))
+            with open(f) as fh:
+                d = json.load(fh)
         except (OSError, ValueError) as e:
             print(f"{f}: {e}", file=sys.stderr)
             continue
