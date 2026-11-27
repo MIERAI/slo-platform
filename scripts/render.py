@@ -154,7 +154,7 @@ def apps(root=".", instance=None, platform=None, cluster=None):
         base = repos[g["repoURL"]]
         # as Argo CD's git generator: the files of every entry, minus those of the entries with exclude: true
         # (clusters.<name>.applications.exclude)
-        def found(f):
+        def found(f, base=base):
             return set(glob.glob(os.path.join(base, f["path"])))
         excluded = set().union(*[found(f) for f in g["files"] if f.get("exclude")])
         files = set().union(*[found(f) for f in g["files"] if not f.get("exclude")]) - excluded
