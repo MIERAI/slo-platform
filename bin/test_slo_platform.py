@@ -380,7 +380,7 @@ class ExistingRepository(Tmp):
         self.edit(self.sf, lambda d: d.update(name="shop"))
         self.assertProblem("storefront/app.yaml: name 'shop'")     # named relative to the instance, no apps/
         for apps in ("../elsewhere", "/abs", "a/../b"):
-            self.edit(self.p, lambda p: p["instance"].update(apps=apps))
+            self.edit(self.p, lambda p, a=apps: p["instance"].update(apps=a))
             self.assertProblem(".instance.apps")
         self.edit(self.p, lambda p: (p["instance"].update(apps="."), p["regression"].update(experiments=["../x"])))
         self.assertProblem(".regression.experiments")
@@ -400,7 +400,7 @@ class ExistingRepository(Tmp):
         self.edit(self.p, lambda p: p["clusters"]["lab"].update(extras=[{"name": "a", "path": "clusters/lab"}] * 2))
         self.assertProblem(".clusters.lab.extras: a twice")
         for bad in ({"name": "a"}, {"name": "Big", "path": "x"}, {"name": "a", "path": "../x"}, {"name": "a", "path": "x", "y": 1}):
-            self.edit(self.p, lambda p: p["clusters"]["lab"].update(extras=[bad]))
+            self.edit(self.p, lambda p, b=bad: p["clusters"]["lab"].update(extras=[b]))
             self.assertProblem(".clusters.lab.extras[0]")
 
     def test_applications_exclude(self):
@@ -412,7 +412,7 @@ class ExistingRepository(Tmp):
         self.edit(self.p, lambda p: p["clusters"]["lab"].update(applications={"exclude": ["storefront"] * 2}))
         self.assertProblem(".clusters.lab.applications.exclude: storefront twice")
         for bad in ({"exclude": ["Big"]}, {"exclude": "storefront"}, {"include": ["storefront"]}):
-            self.edit(self.p, lambda p: p["clusters"]["lab"].update(applications=bad))
+            self.edit(self.p, lambda p, b=bad: p["clusters"]["lab"].update(applications=b))
             self.assertProblem(".clusters.lab.applications")
 
     def test_environments_exclude(self):
@@ -518,7 +518,7 @@ class ExistingRepository(Tmp):
                            ({"labels": {"-a": "b"}}, "namespace.labels: '-a' is not a valid key"),
                            ({"label": {}}, "namespace: a mapping with labels and / or annotations"),
                            ({"labels": ["a"]}, "namespace.labels: a mapping")):
-            self.edit(self.sf, lambda d: d.update(namespace=ns))
+            self.edit(self.sf, lambda d, n=ns: d.update(namespace=n))
             self.assertProblem(needle, real_schema=False)
 
 
