@@ -450,9 +450,9 @@ class ExistingRepository(Tmp):
                     {"environments": {"only": ["dev"]}}, {"applications": {"environments": {"storefront": ["dev"]}}},
                     {"applications": {"environments": {"storefront": {"only": ["dev"]}}}},
                     {"applications": {"environments": {"Shop": {"exclude": ["dev"]}}}}):
-            self.edit(self.p, lambda p: (p["clusters"]["lab"].pop("environments", None),
+            self.edit(self.p, lambda p, b=bad: (p["clusters"]["lab"].pop("environments", None),
                                          p["clusters"]["lab"].pop("applications", None),
-                                         p["clusters"]["lab"].update(bad)))
+                                         p["clusters"]["lab"].update(b)))
             self.assertProblem(".clusters.lab.")
 
     def test_components(self):
@@ -508,7 +508,7 @@ class ExistingRepository(Tmp):
                              ({"namespaceLabels": {"a": "not valid"}}, ".applications.namespaceLabels.a"),
                              ({"namespaceLabels": {"a": True}}, ".applications.namespaceLabels.a"),
                              ({"labels": {}}, ".applications.labels: unknown key")):
-            self.edit(self.p, lambda p: p.update(applications=meta))
+            self.edit(self.p, lambda p, m=meta: p.update(applications=m))
             self.assertProblem(needle)
         self.edit(self.p, lambda p: p.pop("applications"))
         for ns, needle in (({"labels": {"slo-platform/env": "x"}}, "namespace.labels: slo-platform/env is set by the platform"),
