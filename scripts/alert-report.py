@@ -723,12 +723,12 @@ def load_labels(path):
         return []
     out = []
     for x in yaml.safe_load(read(path)) or []:
-        x = dict(x)
+        item = dict(x)
         for k in ("from", "to"):
-            if k in x:
-                v = x[k]
-                x[k] = (v if isinstance(v, dt.datetime) else dt.datetime.fromisoformat(str(v))).timestamp()
-        out.append(x)
+            if k in item:
+                v = item[k]
+                item[k] = (v if isinstance(v, dt.datetime) else dt.datetime.fromisoformat(str(v))).timestamp()
+        out.append(item)
     return out
 
 
@@ -741,9 +741,9 @@ def experiment_windows(results_files, tz, metric_runs, specs, marks=(), context=
         spec = load_spec(specs, name)
         if any(x["name"] == name and x["start"] <= t <= x["end"] for x in xs):
             continue
-        took = took or dur(spec.get("timeout", "15m")) + dur(spec.get("recover", "0s"))
+        duration = took or dur(spec.get("timeout", "15m")) + dur(spec.get("recover", "0s"))
         xs.append({"name": name, "file": "metric slo_experiment_last_run_timestamp_seconds", "namespace": ns or spec.get("namespace"),
-                   "start": t - took, "end": t + COOLDOWN_S, "fault": bool(spec.get("fault")),
+                   "start": t - duration, "end": t + COOLDOWN_S, "fault": bool(spec.get("fault")),
                    "expect": spec.get("expect") or {}, "verdict": "?"})
     for name, ns, s, e in marks:   # slo-platform/experiment(-cooldown) on a namespace now: a run not recorded above
         if any(x["namespace"] == ns and x["start"] <= e and x["end"] >= s for x in xs):

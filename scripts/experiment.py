@@ -412,8 +412,8 @@ class Run:
             kubectl("annotate", "namespace", self.ns, f"{MARK}-")   # left over from a killed run
         try:
             kubectl("annotate", "namespace", self.ns, f"{MARK}={self.name} {socket.gethostname()} {time.time():.0f}")
-        except RuntimeError:
-            raise RuntimeError(f"{self.ns} is busy: {a.get(MARK)} (one experiment per namespace)")
+        except RuntimeError as e:
+            raise RuntimeError(f"{self.ns} is busy: {a.get(MARK)} (one experiment per namespace)") from e
 
     def unlock(self):
         try:
@@ -584,7 +584,7 @@ class Run:
 
     def result(self):
         """The run as data (for --record, and the metrics of platform/experiments)."""
-        x, fire, quiet = self.x, self.x.get("expect", {}).get("fire", []), self.x.get("expect", {}).get("quiet", [])
+        _, fire, quiet = self.x, self.x.get("expect", {}).get("fire", []), self.x.get("expect", {}).get("quiet", [])
         exp = []
         for i, w in enumerate(fire):
             ok = i in self.fired and self.fired[i] <= dur(w.get("within", "10m"))

@@ -112,7 +112,8 @@ class Report(unittest.TestCase):
         self.assertEqual(f1, f2)
         self.assertEqual(os.path.basename(f1), "2026-11-20-shop-down.md")
         self.assertEqual(os.path.dirname(f1), os.path.join(d, "results"))   # next to the experiment
-        text = open(f1).read()
+        with open(f1) as f:
+            text = f.read()
         self.assertIn("✗ did not fire", text)                               # the first run is still there
         self.assertEqual(text.count("## Run 2026-11-20T"), 2)
         self.assertEqual(text.count("# shop-down\n"), 1)
