@@ -107,10 +107,25 @@ gauge returns to 1.
 Ticket: the SLI's metric has no data at all, so the SLO is blind — it cannot burn, whatever happens. Its `runbook`
 link is the SLO's own section above.
 
+First decide **which side is wrong: the SLO's definition or the application's export.** Take the SLI's selector from
+the alert's SLO in `app.yaml` (`metric{namespace="<ns>", <matchers>}`; a latency SLI: `<metric>_count`) and drop one
+matcher at a time — but keep the label that names the workload (`app="…"`): without it you find other services'
+series (a caller's own routes) and conclude a rename that did not happen.
+
 - No pod exports the metric: all down or never started (`kubectl -n <ns> get pods`), or Prometheus does not scrape
-  them (the ServiceMonitor / PodMonitor: Prometheus → Status → Targets).
-- The metric or a label was renamed in a release: compare the SLO's `metric` / `matchers` in `app.yaml` with
-  `/metrics` of a pod.
+  them (`up{namespace="<ns>", app="<workload>"}` missing or 0; the ServiceMonitor / PodMonitor: Prometheus → Status →
+  Targets). The application's side.
+- **No traffic.** The workload is scraped (`up == 1`) but exports nothing of the metric, and its callers send it
+  nothing (their outbound counter for it, e.g. `upstream_requests_total{upstream="<workload>"}`, has not increased).
+  A per-route counter only appears at the first request and is gone again after a restart until the next one, so a
+  route nobody calls is "absent". Typical cause: the workload left the request path (a caller now uses another
+  service). The definition's side: retire the SLO, or keep it only in the environments that have traffic
+  (`environments:`); if the route should be measured even when idle, export its series at 0 from the start.
+- The metric or a label was renamed in a release: the workload still exports the metric, one label of the selector
+  has a new value and the old one is gone (compare the SLO's `metric` / `matchers` in `app.yaml` with `/metrics` of a
+  pod). The definition's side: change the `matchers` (or revert the rename if it was unintended).
+- Requests arrive (callers' outbound counter for the workload increases) but the workload's metric is still absent:
+  the instrumentation is broken (a handler outside the middleware, a second registry). The application's side.
 - `age`: the job has never succeeded since the metric appeared — see [age](#age-freshness).
 - `ratio`: an error counter that only appears at the first error is "absent", not zero: export both counters at 0
   from the start.

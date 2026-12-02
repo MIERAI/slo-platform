@@ -4,6 +4,12 @@ All notable changes; the format follows [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+### Documentation
+- Runbook `SLOMetricAbsent`: decide first whether the SLO's definition or the application's export is wrong; new
+  case "no traffic" (a per-route counter is absent while nobody calls the route, e.g. after the workload left the
+  request path: retire the SLO or restrict its `environments`), and keep the workload label when dropping matchers
+  (without it a caller's own routes look like a rename). `docs/app-yaml.md`: the same note for `availability`.
+
 ### Changed
 - `platform-chaos-mesh` carries Argo CD's resources finalizer: turning `chaos-mesh` off for a cluster
   (`components.chaos-mesh.enabled: false`, top level or per cluster) deletes what it installed (daemon, controller,
