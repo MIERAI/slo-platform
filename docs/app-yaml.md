@@ -94,7 +94,10 @@ burn = page, slow burn and absent SLI = ticket), `environments`. Exactly one SLI
 - **`availability`**: one request counter (e.g. `http_requests_total`) with a label that tells a server error apart:
   `errors: 'code=~"5.."'` or `errors: 'result!="ok"'`. **Client errors (4xx) are valid, not bad**: the user made the
   mistake, not the service. Select one route or class of requests with `matchers` (`app="web", route="GET /"`), and
-  keep route labels low-cardinality (the route template, not the URL).
+  keep route labels low-cardinality (the route template, not the URL). A route's series appear at its first request:
+  a route that gets no traffic (or none since the last restart) is "SLI absent", a ticket — export the routes an SLO
+  watches at 0 from the start, or retire the SLO when the route leaves the request path
+  ([runbook](runbook.md#slometricabsent)).
 - **`latency`**: a Prometheus histogram (`<metric>_bucket`, `<metric>_count`) whose buckets include the threshold
   exactly: `threshold: "0.25"` needs a bucket `le="0.25"`. Count every request, also failed ones.
 - **`age`**: a gauge holding the Unix time (seconds) of the last good run or the processing watermark, e.g.
