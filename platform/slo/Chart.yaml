@@ -1,4 +1,4 @@
 apiVersion: v2
 name: slo
-description: An application's SLOs (app.yaml slos) as Pyrra ServiceLevelObjectives, scoped to one environment
+description: An application's SLOs (app.yaml slos) and targets outside the cluster (app.yaml targets), scoped to one environment
 version: 0.1.0

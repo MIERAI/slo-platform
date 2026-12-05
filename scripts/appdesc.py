@@ -111,11 +111,15 @@ def applications(d, root=".", product=None, day=None):
                 path, values = f"{d['dir']}/{c['kustomize']}/{env}", []
             out.append({"name": f"{c['name']}-{env}", "path": path, "namespace": f"{d['name']}-{env}", "values": values,
                         "release": c["name"], "enforced": True, "root": root})
-    if "slos" in d:  # the platform's SLO chart, values from app.yaml
+    if "slos" in d or "targets" in d or "alerts" in d:  # the platform's slo chart (SLOs, targets, alerts), from app.yaml
         for e in d["environments"]:
+            v = {"app": d["name"], "env": e["name"], "slos": d.get("slos") or []}
+            for k in ("targets", "alerts"):
+                if k in d:
+                    v[k] = d[k]
             out.append({"name": f"{d['name']}-slo-{e['name']}", "path": "platform/slo", "namespace": f"{d['name']}-{e['name']}",
                         "values": [], "release": f"{d['name']}-slo", "enforced": True, "root": product,
-                        "values_object": {"app": d["name"], "env": e["name"], "slos": d["slos"]}})
+                        "values_object": v})
     for e in traffic_envs(d):  # the platform's synthetic users, values from app.yaml
         v = {"app": d["name"], "env": e["name"], "requests": d["traffic"]["requests"]}
         if "peakRpm" in d["traffic"]:

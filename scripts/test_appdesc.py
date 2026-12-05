@@ -43,5 +43,36 @@ class NamespaceMetadata(unittest.TestCase):
             "annotations": {"n": "app", "chaos-mesh.org/inject": "enabled"}})
 
 
+
+class Applications(unittest.TestCase):
+    """applications(): the platform's slo chart per environment for slos, targets and / or alerts (as the ApplicationSet)."""
+    D = {"name": "shop", "dir": "shop", "environments": [{"name": "dev"}, {"name": "prod"}],
+         "components": [{"name": "shop", "kustomize": "deploy"}]}
+
+    def slo_apps(self, **extra):
+        return [a for a in appdesc.applications({**self.D, **extra}) if a["path"] == "platform/slo"]
+
+    def test_none_without_slos_or_targets(self):
+        self.assertEqual(self.slo_apps(), [])
+
+    def test_slos_only_unchanged(self):
+        a = self.slo_apps(slos=[{"name": "x"}])
+        self.assertEqual([x["values_object"] for x in a],
+                         [{"app": "shop", "env": "dev", "slos": [{"name": "x"}]},
+                          {"app": "shop", "env": "prod", "slos": [{"name": "x"}]}])
+
+    def test_targets_only(self):
+        t = [{"name": "machine", "port": 9311}]
+        a = self.slo_apps(targets=t)
+        self.assertEqual([x["name"] for x in a], ["shop-slo-dev", "shop-slo-prod"])
+        self.assertEqual(a[1]["values_object"], {"app": "shop", "env": "prod", "slos": [], "targets": t})
+        self.assertEqual(a[1]["namespace"], "shop-prod")
+
+    def test_alerts_only(self):
+        al = [{"name": "Stuck", "expr": "vector(1)"}]
+        a = self.slo_apps(alerts=al)
+        self.assertEqual(a[0]["values_object"], {"app": "shop", "env": "dev", "slos": [], "alerts": al})
+
+
 if __name__ == "__main__":
     unittest.main()

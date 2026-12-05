@@ -25,3 +25,6 @@ notify:
     - { type: msteams }
     - { type: mattermost, channel: tickets }
   deadman: { interval: 1m }
+  routes:                                # extra receivers for one application's alerts, around the clock
+    - { applications: [machines], receivers: [{ type: webhook, secretKey: machinesPhoneWebhook }, { type: webhook, secretKey: machinesFileWebhook }] }
+    - { namespaces: [shop-prod], severities: [page], receivers: [{ type: ntfy, topic: shop-pages-8d2e1b }] }

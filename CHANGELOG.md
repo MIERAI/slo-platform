@@ -18,6 +18,26 @@ All notable changes; the format follows [Keep a Changelog](https://keepachangelo
   `chaos-mesh`; with it on (the default) the render differs only by the finalizer. Also released for 0.1.x as 0.1.6.
 
 ### Added
+- app.yaml `targets`: metrics endpoints outside the cluster (a machine, a VM, a device), scraped into the
+  application's namespaces like its own pods — series carry `namespace=<app>-<env>`, `job` and `instance` = the
+  target's name (never its address), so SLOs, notifications and dashboards treat them like any other metric. Rendered
+  by the slo chart (`<name>-slo`, now also for an application with targets and no SLOs): a selector-less Service, a
+  ServiceMonitor discovering through EndpointSlices, an EndpointSlice when `address` (IPv4) is given — leave it out to
+  keep the address out of the repository and create the EndpointSlice from your secrets — and the alert
+  `ExternalTargetDown` (`down.severity` default ticket, `none` drops it; `down.for`; `down.activeWhen`, a PromQL
+  condition that limits it to the times the target should be up). `check` validates the targets. Applications
+  without `targets` render exactly as before. Also released for 0.1.x as 0.1.7.
+- app.yaml `alerts`: symptom alerts (events an error budget does not express: a run paused, no progress, a machine
+  idle) as one PrometheusRule `<name>-alerts` per environment — `expr` with `$namespace` (required by `check`),
+  `severity` (page / ticket / info), `for`, `summary`, `runbook`, `environments`, and `activeWhen`, a PromQL condition
+  joined with `and on()` that limits the alert to the times it holds (time windows, experiment periods). Every alert
+  carries `namespace=<app>-<env>`, so the routing and the texts apply as to any alert.
+  Also released for 0.1.x as 0.1.7.
+- platform.yaml `notify.routes`: extra receivers for the alerts of named applications (`applications` or exact
+  `namespaces`, `severities` default page and ticket), any receiver type, with `continue` so the severity receivers
+  still get them; after the platform's silencing, before the severity routes. Without `routes` the Alertmanager
+  configuration is exactly as before. `scripts/notify-delivery.sh` checks the extra receiver end to end.
+  Also released for 0.1.x as 0.1.7.
 - `components.logging` (opt-in, external only), the same shape as `components.tracing`: `enabled` +
   `external.queryUrl` (and `external.endpoint`, the push API your collector uses, for reference) give
   platform-monitoring's Grafana a Loki datasource (uid `loki`, provisioning file `loki.yaml`). No Application, no
