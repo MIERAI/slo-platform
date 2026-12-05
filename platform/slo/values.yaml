@@ -4,7 +4,7 @@ env: ""            # environment; the namespace is the release namespace (<app>-
 slos: []
 targets: []       # metrics endpoints outside the cluster (templates/targets.yaml, docs/app-yaml.md#targets)
 alerts: []        # symptom alerts (templates/alerts.yaml, docs/app-yaml.md#alerts)
-# Alert layers (docs/concepts.md): fast / medium burn page, slow burn and a missing SLI are tickets.
+# Alert layers (docs/concepts.md): fast / medium burn page, slow burn, long-term burn and a missing SLI are tickets.
 severities: { fastBurn: page, mediumBurn: page, slowBurn: ticket, longTermBurn: ticket, absent: ticket }
 prober: blackbox-exporter.monitoring.svc:9115   # platform-blackbox (probe SLOs)
 runbook: https://github.com/MIERAI/slo-platform/blob/main/docs/runbook.md
