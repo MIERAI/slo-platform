@@ -77,7 +77,7 @@ that environment's namespace: recording rules and multi-window burn-rate alerts.
 
 Common fields: `name`, `objective` (percent), `description`, `window` (default `28d`), `runbook` (anchor in the
 platform runbook; default `error-budget-burn`, `latency` for latency SLOs), `severities` (merged over fast / medium
-burn = page, slow burn and absent SLI = ticket), `environments`. Exactly one SLI type:
+burn = page, slow burn, long-term burn and absent SLI = ticket), `environments`. Exactly one SLI type:
 
 | Type | Fields | good / valid |
 |---|---|---|
