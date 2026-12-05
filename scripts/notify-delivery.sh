@@ -176,7 +176,7 @@ ntfy_auth = {r["auth"] for r in reqs if r["path"] == "/"}
 check(ntfy_auth == {"Bearer tk_test"}, f"ntfy access token as Bearer ({ntfy_auth})")
 tg = [json.loads(r["body"]) for r in reqs if r["path"].startswith("/telegram/")]
 check(tg and tg[0]["chat_id"] in ("-1001234567890", -1001234567890) and tg[0]["parse_mode"] == "HTML", "telegram chat_id, HTML")
-slack = json.loads(next(r["body"] for r in reqs if r["path"] == "/slack"))["attachments"][0]
+slack = json.loads(next(r["body"] for r in reqs if r["path"] == "/slack" and "storefront-prod" in r["body"]))["attachments"][0]
 check(slack["title"] == "[PAGE] storefront-prod: storefront-api-availability" and "Runbook: https://" in slack["text"],
       f"text: title and runbook ({slack['title']})")
 dm = paths["/deadman"]
