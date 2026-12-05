@@ -268,6 +268,32 @@ class Check(Tmp):
         self.edit(self.sf, lambda d: d["slos"][0].update(objective=100))
         self.assertProblem("objective")
 
+    def test_targets_valid(self):
+        self.edit(self.sf, lambda d: d.update(targets=[
+            {"name": "machine", "port": 9311},
+            {"name": "device", "port": 9100, "address": "192.0.2.10", "path": "/m", "interval": "15s", "scheme": "https",
+             "environments": ["prod"], "down": {"severity": "page", "for": "10m", "activeWhen": "vector(1)"}}]))
+        self.assertEqual(self.check(self.d), [])
+
+    def test_targets_refusals(self):
+        cases = [({"port": 1}, "targets[0]: a name"),
+                 ({"name": "m"}, "targets[m].port: a port number"),
+                 ({"name": "m", "port": 70000}, "targets[m].port"),
+                 ({"name": "m", "port": 1, "path": "metrics"}, "path: must start with /"),
+                 ({"name": "m", "port": 1, "interval": "soon"}, "interval: 'soon' is not a duration"),
+                 ({"name": "m", "port": 1, "address": "mac.example"}, "address: an IPv4 address"),
+                 ({"name": "m", "port": 1, "address": "300.1.1.1"}, "address: an IPv4 address"),
+                 ({"name": "m", "port": 1, "environments": ["qa"]}, "environments: 'qa' is not an environment"),
+                 ({"name": "m", "port": 1, "down": {"severity": "loud"}}, "down.severity"),
+                 ({"name": "m", "port": 1, "down": {"when": "x"}}, "down: a mapping of severity"),
+                 ({"name": "m", "port": 1, "hostname": "x"}, "unknown key hostname")]
+        for t, msg in cases:
+            with self.subTest(msg=msg):
+                self.edit(self.sf, lambda d, t=t: d.update(targets=[t]))
+                self.assertProblem(msg)
+        self.edit(self.sf, lambda d: d.update(targets=[{"name": "m", "port": 1}, {"name": "m", "port": 2}]))
+        self.assertProblem("targets: m twice")
+
     def test_traffic_fields(self):
         self.edit(self.sf, lambda d: d["traffic"]["requests"][0].pop("port"))
         self.assertProblem("traffic.requests[0]: port required")

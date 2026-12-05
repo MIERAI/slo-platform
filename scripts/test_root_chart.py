@@ -456,6 +456,10 @@ class RootChart(unittest.TestCase):
         self.assertEqual(patch.count('repoURL: "https://git.example/i.git"'), 2)    # helm and kustomize components
         self.assertEqual(patch.count('targetRevision: "live"'), 2)
         self.assertIn('(dict "minutes" 60 "tzOffsetHours" 5.5)', patch)            # Asia/Kolkata
+        # the slo chart for slos and / or targets (app.yaml); slos may be missing (missingkey=error: dig, not .slos)
+        self.assertIn('{{- if or (hasKey . "slos") (hasKey . "targets") }}', json.dumps(s["spec"]["generators"]).replace('\\"', '"'))
+        self.assertIn('"slos" (dig "slos" list .)', patch)
+        self.assertIn('{{- if hasKey . "targets" }}{{ $_ := set $v "targets" .targets }}{{ end }}', patch)
         self.assertNotIn("${", json.dumps(s))
 
     def test_applications_exclude(self):

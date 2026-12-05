@@ -1,0 +1,11 @@
+# Render test (scripts/validate.sh): targets outside the cluster, with and without an address in the repository.
+app: demo
+env: prod
+targets:
+  - { name: machine, port: 9311 }                                   # address out of the repository (an EndpointSlice of yours)
+  - { name: device, port: 9100, address: 192.0.2.10, path: /m, interval: 15s }   # TEST-NET-1 (RFC 5737)
+  - name: gated
+    port: 9200
+    down: { severity: page, for: 10m, activeWhen: 'max(machine_active{namespace="$namespace"}) == 1' }
+  - { name: quiet, port: 9300, down: { severity: none } }
+  - { name: dev-only, port: 9400, environments: [dev] }

@@ -1,0 +1,87 @@
+{{- /*
+Targets outside the cluster (app.yaml targets: a machine, a VM, a device with a /metrics endpoint), scraped into this
+namespace so that SLOs, alerts and notifications treat them like the application's own pods:
+  Service <name>         no selector: a name for the target in this namespace
+  EndpointSlice          only with `address` (an IPv4 address): the Service's endpoint. Without it, the target's
+                         address stays out of the repository: create an EndpointSlice labelled
+                         kubernetes.io/service-name=<name> in this namespace yourself (docs/app-yaml.md#targets)
+  ServiceMonitor         discovers the endpoint through EndpointSlices; series get namespace=<this namespace>,
+                         job=<name> and instance=<name> (never the address)
+  PrometheusRule         ExternalTargetDown: the target is not scraped (down, or no endpoint at all), unless
+                         `down.severity: none`; `down.activeWhen` limits it to times a PromQL condition holds
+Optional per target: path (/metrics), interval (30s), scheme (http), environments (only these).
+*/}}
+{{- range .Values.targets }}
+{{- $t := . }}
+{{- if or (not .environments) (has $.Values.env .environments) }}
+{{- $ns := $.Release.Namespace }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .name }}
+  namespace: {{ $ns }}
+  labels: { slo-platform/target: {{ .name | quote }} }
+spec:
+  type: ClusterIP
+  clusterIP: None
+  ports: [{ name: metrics, port: {{ .port }}, protocol: TCP }]
+{{- with .address }}
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: {{ $t.name }}
+  namespace: {{ $ns }}
+  labels:
+    kubernetes.io/service-name: {{ $t.name }}
+    endpointslice.kubernetes.io/managed-by: slo-platform
+addressType: IPv4
+ports: [{ name: metrics, port: {{ $t.port }}, protocol: TCP }]
+endpoints: [{ addresses: [{{ . | quote }}] }]
+{{- end }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: target-{{ .name }}
+  namespace: {{ $ns }}
+spec:
+  serviceDiscoveryRole: EndpointSlice
+  selector: { matchLabels: { slo-platform/target: {{ .name | quote }} } }
+  namespaceSelector: { matchNames: [{{ $ns }}] }
+  endpoints:
+    - port: metrics
+      path: {{ .path | default "/metrics" }}
+      scheme: {{ .scheme | default "http" }}
+      interval: {{ .interval | default "30s" }}
+      relabelings:
+        - { action: replace, targetLabel: job, replacement: {{ .name | quote }} }
+        - { action: replace, targetLabel: instance, replacement: {{ .name | quote }} }
+        - { action: labeldrop, regex: "pod|container|endpoint|service" }
+{{- $down := .down | default dict }}
+{{- $sev := $down.severity | default "ticket" }}
+{{- if ne $sev "none" }}
+{{- $sel := printf "namespace=%q, job=%q" $ns .name }}
+{{- $expr := printf "max(up{%s}) == 0 or absent(up{%s})" $sel $sel }}
+{{- with $down.activeWhen }}{{ $expr = printf "(%s) and on() (%s)" $expr (replace "$namespace" $ns .) }}{{ end }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: target-{{ .name }}
+  namespace: {{ $ns }}
+spec:
+  groups:
+    - name: {{ $ns }}.target-{{ .name }}
+      rules:
+        - alert: ExternalTargetDown
+          expr: {{ $expr | quote }}
+          for: {{ $down.for | default "5m" }}
+          labels: { severity: {{ $sev | quote }}, namespace: {{ $ns | quote }}, target: {{ .name | quote }} }
+          annotations:
+            summary: {{ printf "%s %s: target %s is not scraped (down, or no endpoint)" $.Values.app $.Values.env .name | quote }}
+            runbook: {{ printf "%s#externaltargetdown" $.Values.runbook | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
