@@ -9,7 +9,7 @@ mirrored by [scripts/render.py](../scripts/render.py)):
 | From | Argo CD Application | Source |
 |---|---|---|
 | each `components[]` × environment | `<component>-<env>` | the application's own manifests |
-| `slos` × environment | `<name>-slo-<env>` | chart [platform/slo](../platform/slo): Pyrra objectives, probes, the experiment runner's rights |
+| `slos` and / or `targets` × environment | `<name>-slo-<env>` | chart [platform/slo](../platform/slo): Pyrra objectives, probes, targets outside the cluster, the experiment runner's rights |
 | `traffic` × environment (unless `trafficScale: 0`) | `<name>-traffic-<env>` | chart [platform/traffic](../platform/traffic): synthetic users |
 
 Every cluster gets these Applications, unless platform.yaml leaves the application out of it
@@ -43,6 +43,7 @@ services:                        # released and promoted on their own
 ignoreDifferences:               # optional, passed to every Application (with RespectIgnoreDifferences)
   - { group: "", kind: Service, jqPathExpressions: ['.spec.selector["rollouts-pod-template-hash"]'] }
 slos: [ … ]                      # below
+targets: [ … ]                   # below: metrics endpoints outside the cluster
 traffic: { … }                   # below
 ```
 
@@ -104,6 +105,62 @@ burn = page, slow burn and absent SLI = ticket), `environments`. Exactly one SLI
 - **`probe`**: the URL answers 2xx within 5s (`http_2xx`). `service` / `port` / `path` resolve to
   `http://<service>.<namespace>.svc:<port><path>`; `url` probes anything else, and `prober: host:port` uses another
   blackbox exporter (probing from another machine, as users outside the cluster see it).
+
+## targets
+
+Metrics endpoints **outside the cluster** — a machine, a VM, a device with an exporter — scraped into the application's
+namespace of each environment, so that its SLOs, notifications and dashboards treat them like the application's own
+pods. Rendered by the slo chart (`<name>-slo-<env>`; an application with targets and no SLOs gets it too).
+
+```yaml
+targets:
+  - name: machine              # DNS label, unique in the application: the Service, job="machine", instance="machine"
+    port: 9311
+    path: /metrics             # default
+    interval: 30s              # default
+    scheme: http               # default; https
+    address: 192.0.2.10        # optional, IPv4: rendered as the Service's EndpointSlice (see below to keep it out)
+    environments: [prod]       # optional: only these
+    down:                      # the alert ExternalTargetDown (not scraped: down, or no endpoint at all)
+      severity: ticket         # default; page, info, or none (no alert)
+      for: 5m                  # default
+      activeWhen: 'max(last_over_time(machine_active{namespace="$namespace"}[1h])) == 1'   # optional (below)
+```
+
+Per target and environment the chart renders a **Service** `<name>` without a selector (headless, port `metrics`), a
+**ServiceMonitor** `target-<name>` that discovers its endpoints through EndpointSlices, an **EndpointSlice** `<name>`
+when `address` is given, and a **PrometheusRule** `target-<name>` with `ExternalTargetDown` unless
+`down.severity: none`. The series carry `namespace="<app>-<env>"` (what SLO matchers and the notification routing
+key on), `job` and `instance` = the target's name: the address never becomes a label.
+
+- **Keeping the address out of the repository** (a public instance, a home network): leave `address` out and create
+  the EndpointSlice yourself, from wherever your secrets live (a SOPS file applied by bootstrap, an operator):
+
+  ```yaml
+  apiVersion: discovery.k8s.io/v1
+  kind: EndpointSlice
+  metadata:
+    name: machine                                   # any name
+    namespace: shop-prod                            # <app>-<env>
+    labels: { kubernetes.io/service-name: machine } # the target's name: this is what ties it to the Service
+  addressType: IPv4
+  ports: [{ name: metrics, port: 9311, protocol: TCP }]
+  endpoints: [{ addresses: ["192.0.2.10"] }]
+  ```
+
+  Argo CD does not track it (no Application owns it), so prune never removes it. Until it exists, the target has no
+  endpoint and `ExternalTargetDown` fires (a ticket by default).
+- **The network path**: Prometheus scrapes from its pod; the machine must be reachable from the cluster's nodes (a VPN
+  such as Tailscale on the nodes is enough: pod traffic leaves through the node). Allow the nodes' addresses on the
+  exporter, nothing else.
+- **`activeWhen`** limits `ExternalTargetDown` to the times a PromQL condition holds, e.g. while a switch metric of the
+  target says it should be up; `$namespace` becomes the environment's namespace. The condition is joined with
+  `and on()`, so it must return a sample (any labels) when active and nothing (or a false comparison) otherwise.
+  The target's own metrics are absent while it is down: look back with `last_over_time(…[1h])`.
+- Alerts on the target's metrics: write a `PrometheusRule` in the application's manifests (a component) with
+  `namespace="<app>-<env>"` matchers and a `severity` of `page` / `ticket`; the platform's routing notifies them like
+  any prod alert ([configuration](configuration.md#notify)).
+- Prometheus needs to list EndpointSlices (kube-prometheus-stack's ClusterRole grants it).
 
 ## traffic
 

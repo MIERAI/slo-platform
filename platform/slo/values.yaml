@@ -2,6 +2,7 @@
 app: ""            # application name
 env: ""            # environment; the namespace is the release namespace (<app>-<env>)
 slos: []
+targets: []       # metrics endpoints outside the cluster (templates/targets.yaml, docs/app-yaml.md#targets)
 # Alert layers (docs/concepts.md): fast / medium burn page, slow burn and a missing SLI are tickets.
 severities: { fastBurn: page, mediumBurn: page, slowBurn: ticket, longTermBurn: ticket, absent: ticket }
 prober: blackbox-exporter.monitoring.svc:9115   # platform-blackbox (probe SLOs)

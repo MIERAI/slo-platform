@@ -4,6 +4,17 @@ All notable changes; the format follows [Keep a Changelog](https://keepachangelo
 
 ## [Unreleased]
 
+### Added
+- app.yaml `targets`: metrics endpoints outside the cluster (a machine, a VM, a device), scraped into the
+  application's namespaces like its own pods — series carry `namespace=<app>-<env>`, `job` and `instance` = the
+  target's name (never its address), so SLOs, notifications and dashboards treat them like any other metric. Rendered
+  by the slo chart (`<name>-slo`, now also for an application with targets and no SLOs): a selector-less Service, a
+  ServiceMonitor discovering through EndpointSlices, an EndpointSlice when `address` (IPv4) is given — leave it out to
+  keep the address out of the repository and create the EndpointSlice from your secrets — and the alert
+  `ExternalTargetDown` (`down.severity` default ticket, `none` drops it; `down.for`; `down.activeWhen`, a PromQL
+  condition that limits it to the times the target should be up). `check` validates the targets. Applications
+  without `targets` render exactly as before.
+
 ## [0.1.6] - 2026-11-24
 
 ### Changed
