@@ -118,6 +118,32 @@ class RootChart(unittest.TestCase):
         # a lab cluster notifies nobody, whatever notify says
         self.assertEqual(alertmanager(ok(values(notify=n), "lab")), alertmanager(ok(BASE, "lab")))
 
+    def test_notify_routes(self):
+        # notify.routes: extra receivers for named applications, after dev / staging are silenced, before the severity
+        # routes and with continue; without routes the configuration is exactly as before
+        n = {"page": [{"type": "webhook", "url": "http://p.example/x"}]}
+        before = alertmanager(ok(values(notify=n), "prod"))
+        r = {"applications": ["machines", "shop"], "receivers": [{"type": "webhook", "secretKey": "phoneUrl"},
+                                                                 {"type": "webhook", "url": "http://f.example/a"}]}
+        r2 = {"namespaces": ["api-prod"], "severities": ["page"], "receivers": [{"type": "ntfy", "topic": "t"}]}
+        prod = alertmanager(ok(values(notify={**n, "routes": [r, r2]}), "prod"))
+        routes = prod["config"]["route"]["routes"]
+        self.assertEqual(routes[1], {"receiver": "null", "matchers": ['namespace=~".+-(dev|staging)"']})
+        self.assertEqual(routes[2], {"receiver": "route-0", "continue": True,
+                                     "matchers": ['namespace=~"machines-.+|shop-.+"', 'severity=~"page|ticket"']})
+        self.assertEqual(routes[3], {"receiver": "route-1", "continue": True,
+                                     "matchers": ['namespace=~"api-prod"', 'severity=~"page"']})
+        self.assertEqual(routes[4:], before["config"]["route"]["routes"][2:])
+        rcv = {x["name"]: x for x in prod["config"]["receivers"]}
+        self.assertEqual(rcv["route-0"]["webhook_configs"], [
+            {"send_resolved": True, "url_file": "/etc/alertmanager/secrets/alertmanager-notify/phoneUrl"},
+            {"send_resolved": True, "url": "http://f.example/a"}])
+        self.assertEqual(rcv["route-1"]["webhook_configs"][0]["url"], "https://ntfy.sh/")
+        self.assertEqual(prod["secrets"], ["alertmanager-notify"])        # route-0 reads a secret
+        self.assertEqual(before["secrets"], [])
+        # a lab notifies nobody, routes or not
+        self.assertEqual(alertmanager(ok(values(notify={**n, "routes": [r]}), "lab")), alertmanager(ok(BASE, "lab")))
+
     def test_notify_receivers(self):
         f = "/etc/alertmanager/secrets/alertmanager-notify/"
         n = {"page": [{"type": "telegram", "chatId": "-1001234567890"},
@@ -457,9 +483,10 @@ class RootChart(unittest.TestCase):
         self.assertEqual(patch.count('targetRevision: "live"'), 2)
         self.assertIn('(dict "minutes" 60 "tzOffsetHours" 5.5)', patch)            # Asia/Kolkata
         # the slo chart for slos and / or targets (app.yaml); slos may be missing (missingkey=error: dig, not .slos)
-        self.assertIn('{{- if or (hasKey . "slos") (hasKey . "targets") }}', json.dumps(s["spec"]["generators"]).replace('\\"', '"'))
+        self.assertIn('{{- if or (hasKey . "slos") (hasKey . "targets") (hasKey . "alerts") }}', json.dumps(s["spec"]["generators"]).replace('\\"', '"'))
         self.assertIn('"slos" (dig "slos" list .)', patch)
         self.assertIn('{{- if hasKey . "targets" }}{{ $_ := set $v "targets" .targets }}{{ end }}', patch)
+        self.assertIn('{{- if hasKey . "alerts" }}{{ $_ := set $v "alerts" .alerts }}{{ end }}', patch)
         self.assertNotIn("${", json.dumps(s))
 
     def test_applications_exclude(self):
@@ -555,6 +582,10 @@ class RootChart(unittest.TestCase):
                 (values(notify={"deadman": {}}), "prod", "deadman"),
                 (values(notify={"deadman": {"url": "https://x.example/", "secretKey": "k"}}), "prod", "deadman"),
                 (values(notify={"language": "de"}), "prod", "language"),
+                (values(notify={"routes": [{"receivers": [{"type": "discord"}]}]}), "prod", "routes"),   # no applications
+                (values(notify={"routes": [{"applications": ["Shop"], "receivers": []}]}), "prod", "applications"),
+                (values(notify={"routes": [{"applications": ["a"], "severities": ["warning"],
+                                            "receivers": [{"type": "discord"}]}]}), "prod", "severities"),
                 (values(instance={**BASE["instance"], "apps": "../x"}), "prod", "apps"),
                 (values(regression={"experiments": "/abs"}), "prod", "experiments"),
                 (values(clusters={"prod": {"role": "prod", "extras": [{"name": "a"}]}}), "prod", "path"),

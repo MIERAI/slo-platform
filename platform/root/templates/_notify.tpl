@@ -4,7 +4,8 @@ Notifications (platform.yaml `notify`, docs/configuration.md#notify): Alertmanag
 root.alertmanager → JSON { config: <alertmanager.yaml>, secret: <bool>, templates: <slo-platform.tmpl or ""> }
   - lab: everything to "null" (a lab notifies nobody), no templates, no Secret.
   - prod: the default routing (docs/concepts.md); severity page → receiver "page", ticket → "ticket" (each "null" when
-    its list is empty), Watchdog → "deadman" when notify.deadman is set. secret: some receiver reads a key of the Secret
+    its list is empty), Watchdog → "deadman" when notify.deadman is set; notify.routes → receivers "route-<i>" for the
+    alerts of named applications, before the severity routes and with continue (both get them). secret: some receiver reads a key of the Secret
     monitoring/alertmanager-notify (bootstrap creates it from the secrets file's `notify:`), which Alertmanager then
     mounts at /etc/alertmanager/secrets/alertmanager-notify/<key> (alertmanagerSpec.secrets).
 Only Alertmanager's own integrations (v0.34, kube-prometheus-stack 92.17.0); ntfy through the webhook's custom payload
@@ -130,6 +131,23 @@ Only Alertmanager's own integrations (v0.34, kube-prometheus-stack 92.17.0); ntf
   {{- /* only prod notifies: dev / staging alerts stay visible in Alertmanager and Grafana. Their low traffic and the
   fault experiments run there made every short fault page twice (fast burn, then the 6h window after recovery). */}}
   {{- $routes = append $routes (dict "receiver" "null" "matchers" (list `namespace=~".+-(dev|staging)"`)) }}
+  {{- /* notify.routes: extra receivers for the alerts of named applications (their prod namespaces: dev / staging
+  stopped above), with continue — the severity receivers below still get them. Without routes: nothing changes. */}}
+  {{- range $i, $nr := $n.routes | default list }}
+    {{- $sevs := $nr.severities | default (list "page" "ticket") }}
+    {{- $rcv := dict "name" (printf "route-%d" $i) }}
+    {{- range $r := $nr.receivers }}
+      {{- $x := include "root.notify.receiver" (dict "r" $r "severity" (ternary "page" "ticket" (has "page" $sevs))) | fromJson }}
+      {{- $_ := set $rcv $x.kind (append (get $rcv $x.kind | default list) $x.config) }}
+      {{- if $x.secret }}{{ $secret = true }}{{ end }}
+    {{- end }}
+    {{- $receivers = append $receivers $rcv }}
+    {{- $ns := list }}
+    {{- range $nr.applications | default list }}{{ $ns = append $ns (printf "%s-.+" .) }}{{ end }}
+    {{- range $nr.namespaces | default list }}{{ $ns = append $ns . }}{{ end }}
+    {{- $m := list (printf `namespace=~"%s"` (join "|" $ns)) (printf `severity=~"%s"` (join "|" $sevs)) }}
+    {{- $routes = append $routes (dict "receiver" $rcv.name "matchers" $m "continue" true) }}
+  {{- end }}
   {{- /* SLO alerts (page / ticket, platform/slo) notify. The chart's default rules (critical / warning / info) are
   causes, not symptoms: dashboards only (several false-positive on k3s, where the control plane runs in one process). */}}
   {{- range $sev := list "page" "ticket" }}

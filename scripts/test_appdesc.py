@@ -45,7 +45,7 @@ class NamespaceMetadata(unittest.TestCase):
 
 
 class Applications(unittest.TestCase):
-    """applications(): the platform's slo chart per environment for slos and / or targets (as the ApplicationSet)."""
+    """applications(): the platform's slo chart per environment for slos, targets and / or alerts (as the ApplicationSet)."""
     D = {"name": "shop", "dir": "shop", "environments": [{"name": "dev"}, {"name": "prod"}],
          "components": [{"name": "shop", "kustomize": "deploy"}]}
 
@@ -67,6 +67,11 @@ class Applications(unittest.TestCase):
         self.assertEqual([x["name"] for x in a], ["shop-slo-dev", "shop-slo-prod"])
         self.assertEqual(a[1]["values_object"], {"app": "shop", "env": "prod", "slos": [], "targets": t})
         self.assertEqual(a[1]["namespace"], "shop-prod")
+
+    def test_alerts_only(self):
+        al = [{"name": "Stuck", "expr": "vector(1)"}]
+        a = self.slo_apps(alerts=al)
+        self.assertEqual(a[0]["values_object"], {"app": "shop", "env": "dev", "slos": [], "alerts": al})
 
 
 if __name__ == "__main__":

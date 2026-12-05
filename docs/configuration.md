@@ -383,6 +383,7 @@ notify:
 | Key | Default | Meaning |
 |---|---|---|
 | `notify.page`, `notify.ticket` | none | Receivers (below). An empty or missing list: that severity notifies nobody |
+| `notify.routes` | none | Extra receivers for the alerts of named applications, [below](#routes) |
 | `notify.deadman.url` | — | Dead man's switch: Alertmanager's `Watchdog` alert (always firing) is POSTed there every `interval`; the watcher (e.g. [healthchecks.io](https://healthchecks.io)) alarms when the pings stop — when Prometheus, Alertmanager or the cluster is gone. Leave `url` out to read it from the secret `deadmanUrl` (or `secretKey`) |
 | `notify.deadman.interval` | `1m` | Time between pings. Give the watcher this period and some grace |
 | `notify.language` | `language` | `en`, `zh`, `ja` |
@@ -422,6 +423,37 @@ channels with two webhooks).
 - **webhook** sends Alertmanager's own JSON (version 4), for programs (a ticket system, a chat bridge).
 - Other integrations of Alertmanager (PagerDuty, Opsgenie, …) are not wired in yet: a `webhook` to a bridge, or a
   pull request adding the type to `platform/root/templates/_notify.tpl` and the schema.
+
+### routes
+
+`notify.routes` sends the alerts of named applications to extra receivers **in addition** to the severity receivers
+(Alertmanager's `continue`): a silent phone notification around the clock for one application, a bridge into a team's
+chat, a file a person or a program watches — while `page` / `ticket` keep their behaviour (quiet hours of a speaker,
+say, are the receiver's own).
+
+```yaml
+notify:
+  page: [{ type: webhook, url: "http://speaker.tools.svc:8080/" }]
+  routes:
+    - applications: [machines]                  # every namespace machines-<env> except -dev / -staging
+      receivers:                                # any receiver type of the table below
+        - { type: webhook, secretKey: machinesPhoneUrl }    # the URL holds an address: from the secrets file
+        - { type: webhook, secretKey: machinesFileUrl }
+    - namespaces: [shop-prod]                   # exact namespaces
+      severities: [page]                        # default: page and ticket
+      receivers: [{ type: ntfy, topic: shop-pages-8d2e1b }]
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `applications` | — | Application names (app.yaml `name`): matches `<app>-.+`. A name that is another's prefix (`shop` / `shop-api`) matches both: use `namespaces` |
+| `namespaces` | — | Exact namespaces. At least one of `applications`, `namespaces` |
+| `severities` | `[page, ticket]` | Which severities (`info` too, if listed) |
+| `receivers` | — (required) | Receivers, as in `notify.page`; secrets the same way |
+
+The routes come after the platform's silencing (Watchdog, `-dev` / `-staging` namespaces) and before the severity
+routes; each gets a receiver `route-<i>`. Grouping and repeat are the platform's (`[alertname, namespace]`, 12h).
+A lab cluster notifies nobody, routes included. Without `routes` the configuration is exactly as before.
 
 ### How the secrets get there
 
