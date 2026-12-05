@@ -130,6 +130,21 @@ series (a caller's own routes) and conclude a rename that did not happen.
 - `ratio`: an error counter that only appears at the first error is "absent", not zero: export both counters at 0
   from the start.
 
+## ExternalTargetDown
+
+A target outside the cluster (app.yaml [`targets`](app-yaml.md#targets)) has not been scraped for `down.for` (default
+5m): the machine is off or asleep, its exporter stopped, the network between the cluster and the machine is down, or
+the target has no endpoint at all. The SLOs and alerts that read its metrics are blind meanwhile.
+
+1. Prometheus → Status → Targets, job `<target name>`: the error says which. *No target at all* = no endpoint: the
+   EndpointSlice (labels `kubernetes.io/service-name: <target name>`) is missing from the namespace —
+   `kubectl -n <ns> get endpointslices -l kubernetes.io/service-name=<target name>` — created by your secrets pipeline
+   when `address` is not in the repository.
+2. *Connection refused / timeout*: on the machine, is the exporter running and listening on the address Prometheus
+   uses (not only 127.0.0.1)? A firewall or an allowlist on the exporter in between?
+3. Expected downtime (the machine is switched off on purpose): `down.activeWhen` limits the alert to the times the
+   target should be up, or `down.severity: none` drops it.
+
 ## experiment-regression
 
 Tickets from the daily fault regression on lab clusters ([experiments.md](experiments.md)). Nobody's users are

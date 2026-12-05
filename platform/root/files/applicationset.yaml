@@ -3,8 +3,9 @@
 # one Argo CD Application per component × environment, named <component>-<env>, deployed into the namespace <name>-<env>.
 #   component kustomize: <dir>  → instance repo, path <apps>/<app>/<dir>/<env>
 #   component helm: <dir>       → instance repo, chart <apps>/<app>/<dir>/chart, values <apps>/<app>/<dir>/values-<env>.yaml
-#   slos                        → component <name>-slo: product repo, chart platform/slo, values {app, env, slos} (Pyrra
-#                                 objectives, probes, and the experiment runner's Role / RoleBinding in that namespace)
+#   slos, targets, alerts       → component <name>-slo: product repo, chart platform/slo, values {app, env, slos,
+#                                 targets, alerts} (Pyrra objectives, probes, targets outside the cluster, symptom
+#                                 alerts, and the experiment runner's Role / RoleBinding in that namespace)
 #   traffic                     → component <name>-traffic: product repo, chart platform/traffic, values {app, env, scale,
 #                                 peakRpm, requests, day} (synthetic users); not in environments with trafficScale: 0
 # The namespace gets the labels the platform keys on (slo-platform/app, slo-platform/env; slo-platform/image-signatures
@@ -40,7 +41,7 @@ spec:
                       {{- range .components }}
                       - component: {{ toJson . }}
                       {{- end }}
-                      {{- if hasKey . "slos" }}
+                      {{- if or (hasKey . "slos") (hasKey . "targets") (hasKey . "alerts") }}
                       - component: {"name": "{{ .name }}-slo", "slo": true}
                       {{- end }}
                       {{- if hasKey . "traffic" }}
@@ -81,7 +82,10 @@ spec:
         path: platform/slo
         helm:
           releaseName: "{{ .component.name }}"
-          valuesObject: {{ toJson (dict "app" .name "env" .env.name "slos" .slos) }}
+          {{- $v := dict "app" .name "env" .env.name "slos" (dig "slos" list .) }}
+          {{- if hasKey . "targets" }}{{ $_ := set $v "targets" .targets }}{{ end }}
+          {{- if hasKey . "alerts" }}{{ $_ := set $v "alerts" .alerts }}{{ end }}
+          valuesObject: {{ toJson $v }}
       {{- else if hasKey .component "traffic" }}
         {{- $v := dict "app" .name "env" .env.name "requests" .traffic.requests "day" (dict "minutes" ${DAY_MINUTES} "tzOffsetHours" ${TZ_OFFSET_HOURS}) }}
         {{- if hasKey .traffic "peakRpm" }}{{ $_ := set $v "peakRpm" .traffic.peakRpm }}{{ end }}

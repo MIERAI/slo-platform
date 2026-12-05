@@ -6,7 +6,7 @@
 #   email  mailpit (SMTP with login; read back through its API)
 #   slack, discord, telegram, msteams, mattermost, webhook, deadman, and a second ntfy: a catcher that records requests
 # Alerts are posted to Alertmanager's API, firing then resolved. Checked: every receiver gets both, in the configured
-# language; dev namespaces, cause alerts and inhibited alerts stay silent; the dead man's switch pings at its interval;
+# language; dev namespaces, cause alerts and inhibited alerts stay silent; notify.routes reaches its extra receiver; the dead man's switch pings at its interval;
 # tokens arrive where they belong. Test-only changes to the configuration: shorter group_wait / group_interval, and
 # Telegram's API URL (fixed to api.telegram.org by the platform) pointed at the catcher. Pushover has no such URL:
 # untested here. Needs docker, helm, python3 with PyYAML, curl. Leaves nothing behind.
@@ -47,6 +47,8 @@ notify:
     - { type: ntfy, url: "http://ntfy", topic: slo-ticket }
     - { type: ntfy, url: "http://catcher:8080", topic: header-check, secretKey: ntfyToken }
   deadman: { interval: 10s }
+  routes:                                 # one application's alerts also to an extra receiver (continue)
+    - { applications: [machines], receivers: [{ type: webhook, secretKey: machinesUrl }] }
 EOF
 
 echo "• configuration (root chart, cluster prod)"
@@ -66,7 +68,8 @@ PY
 mkdir -p "$tmp/secrets" "$tmp/out"
 for kv in telegramBotToken=TESTTOKEN slackWebhookUrl=http://catcher:8080/slack discordWebhookUrl=http://catcher:8080/discord \
           webhookUrl=http://catcher:8080/webhook smtpPassword=s3cret msteamsWebhookUrl=http://catcher:8080/msteams \
-          mattermostWebhookUrl=http://catcher:8080/mattermost ntfyToken=tk_test deadmanUrl=http://catcher:8080/deadman; do
+          mattermostWebhookUrl=http://catcher:8080/mattermost ntfyToken=tk_test deadmanUrl=http://catcher:8080/deadman \
+          machinesUrl=http://catcher:8080/machines; do
   printf '%s\n' "${kv#*=}" > "$tmp/secrets/${kv%%=*}"    # a trailing newline, as editors and `kubectl create secret --from-file` leave it
 done
 cat > "$tmp/catcher.py" <<'PY'
@@ -124,6 +127,8 @@ print(json.dumps([
     a(burn("storefront-prod", "storefront-api-availability", "ticket", "1d"), "INHIBITED-TICKET"),
     a(burn("storefront-dev", "storefront-api-availability", "page", "1h"), "SILENT-DEV"),
     a({"alertname": "KubePodCrashLooping", "namespace": "storefront-prod", "severity": "warning"}, "SILENT-CAUSE"),
+    a({"alertname": "MachineIdle", "namespace": "machines-prod", "severity": "page"}, "MACHINE-IDLE"),
+    a({"alertname": "MachineIdle", "namespace": "machines-dev", "severity": "page"}, "SILENT-MACHINES-DEV"),
 ] + ([] if end else [a({"alertname": "Watchdog", "severity": "none"})])))
 PY
 }
@@ -155,16 +160,23 @@ for p in ("/slack", "/discord", "/telegram/botTESTTOKEN/sendMessage", "/webhook"
           f"{p}: firing ({len(texts)} requests)")
     check(any("RESOLVED" in t or '"status":"resolved"' in t for t in texts[1:]), f"{p}: resolved")
 everything = " ".join(r["body"] for r in reqs)
-for word in ("SILENT-DEV", "SILENT-CAUSE", "storefront-dev"):
+for word in ("SILENT-DEV", "SILENT-CAUSE", "storefront-dev", "SILENT-MACHINES-DEV"):
     check(word not in everything, f"never sent: {word}")
 # inhibition mutes firing alerts only: once the page resolves, Alertmanager lists the formerly inhibited alerts too
 for word, what in (("INHIBITED-6H", "the 6h page"), ("INHIBITED-TICKET", "the same SLO's ticket")):
     check(all(word not in r["body"] for r in firing), f"inhibited while the 1h page fires: {what}")
+# notify.routes: the machines application's alerts reach its extra receiver (firing and resolved) and, through
+# continue, the page receivers too; nothing else reaches the extra receiver
+mach = [r["body"] for r in reqs if r["path"] == "/machines"]
+check(any('"status":"firing"' in b and "MACHINE-IDLE" in b for b in mach)
+      and any('"status":"resolved"' in b and "MACHINE-IDLE" in b for b in mach), f"route: extra receiver ({len(mach)} requests)")
+check(all("storefront" not in b for b in mach), "route: only its application's alerts")
+check(any("MACHINE-IDLE" in r["body"] for r in reqs if r["path"] == "/webhook"), "route: the page receivers still get them")
 ntfy_auth = {r["auth"] for r in reqs if r["path"] == "/"}
 check(ntfy_auth == {"Bearer tk_test"}, f"ntfy access token as Bearer ({ntfy_auth})")
 tg = [json.loads(r["body"]) for r in reqs if r["path"].startswith("/telegram/")]
 check(tg and tg[0]["chat_id"] in ("-1001234567890", -1001234567890) and tg[0]["parse_mode"] == "HTML", "telegram chat_id, HTML")
-slack = json.loads(next(r["body"] for r in reqs if r["path"] == "/slack"))["attachments"][0]
+slack = json.loads(next(r["body"] for r in reqs if r["path"] == "/slack" and "storefront-prod" in r["body"]))["attachments"][0]
 check(slack["title"] == "[PAGE] storefront-prod: storefront-api-availability" and "Runbook: https://" in slack["text"],
       f"text: title and runbook ({slack['title']})")
 dm = paths["/deadman"]
