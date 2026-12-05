@@ -1,0 +1,35 @@
+{{- /*
+Symptom alerts (app.yaml alerts): events an error budget does not express ("a run paused", "no progress for 20
+minutes", "a machine is idle"), one PrometheusRule <app>-alerts per environment. Each alert:
+  expr          PromQL; $namespace becomes this namespace (use it in every selector)
+  activeWhen    optional PromQL condition: the alert only fires while it holds — (expr) and on() (activeWhen)
+  severity      page / ticket (notified on prod clusters like every alert, docs/configuration.md#notify) / info
+  for, summary, runbook (a URL), environments (only these)
+Every alert carries namespace=<this namespace>, whatever expr aggregates away: the routing and the texts key on it.
+*/}}
+{{- $ns := .Release.Namespace }}
+{{- $rules := list }}
+{{- range .Values.alerts }}
+{{- if or (not .environments) (has $.Values.env .environments) }}
+{{- $expr := replace "$namespace" $ns .expr }}
+{{- with .activeWhen }}{{ $expr = printf "(%s) and on() (%s)" $expr (replace "$namespace" $ns .) }}{{ end }}
+{{- $ann := dict "summary" (.summary | default (printf "%s %s: %s" $.Values.app $.Values.env .name)) }}
+{{- with .runbook }}{{ $_ := set $ann "runbook" . }}{{ end }}
+{{- $r := dict "alert" .name "expr" $expr "labels" (dict "severity" (.severity | default "ticket") "namespace" $ns) "annotations" $ann }}
+{{- with .for }}{{ $_ := set $r "for" . }}{{ end }}
+{{- $rules = append $rules $r }}
+{{- end }}
+{{- end }}
+{{- if $rules }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ .Values.app }}-alerts
+  namespace: {{ $ns }}
+spec:
+  groups:
+    - name: {{ $ns }}.alerts
+      rules:
+        {{- toYaml $rules | nindent 8 }}
+{{- end }}

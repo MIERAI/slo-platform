@@ -9,7 +9,7 @@ mirrored by [scripts/render.py](../scripts/render.py)):
 | From | Argo CD Application | Source |
 |---|---|---|
 | each `components[]` × environment | `<component>-<env>` | the application's own manifests |
-| `slos` and / or `targets` × environment | `<name>-slo-<env>` | chart [platform/slo](../platform/slo): Pyrra objectives, probes, targets outside the cluster, the experiment runner's rights |
+| `slos`, `targets` and / or `alerts` × environment | `<name>-slo-<env>` | chart [platform/slo](../platform/slo): Pyrra objectives, probes, targets outside the cluster, symptom alerts, the experiment runner's rights |
 | `traffic` × environment (unless `trafficScale: 0`) | `<name>-traffic-<env>` | chart [platform/traffic](../platform/traffic): synthetic users |
 
 Every cluster gets these Applications, unless platform.yaml leaves the application out of it
@@ -44,6 +44,7 @@ ignoreDifferences:               # optional, passed to every Application (with R
   - { group: "", kind: Service, jqPathExpressions: ['.spec.selector["rollouts-pod-template-hash"]'] }
 slos: [ … ]                      # below
 targets: [ … ]                   # below: metrics endpoints outside the cluster
+alerts: [ … ]                    # below: symptom alerts (events, not error budgets)
 traffic: { … }                   # below
 ```
 
@@ -157,10 +158,40 @@ key on), `job` and `instance` = the target's name: the address never becomes a l
   target says it should be up; `$namespace` becomes the environment's namespace. The condition is joined with
   `and on()`, so it must return a sample (any labels) when active and nothing (or a false comparison) otherwise.
   The target's own metrics are absent while it is down: look back with `last_over_time(…[1h])`.
-- Alerts on the target's metrics: write a `PrometheusRule` in the application's manifests (a component) with
-  `namespace="<app>-<env>"` matchers and a `severity` of `page` / `ticket`; the platform's routing notifies them like
-  any prod alert ([configuration](configuration.md#notify)).
+- Alerts on the target's metrics: [`alerts`](#alerts) below.
 - Prometheus needs to list EndpointSlices (kube-prometheus-stack's ClusterRole grants it).
+
+## alerts
+
+Symptom alerts: **events an error budget does not express** — "a run paused", "no progress for 20 minutes", "the
+machine is idle during an experiment" — one `PrometheusRule` `<name>-alerts` per environment, rendered by the slo
+chart. They are notified on prod clusters like every alert with `severity` `page` / `ticket` (not from `-dev` /
+`-staging` namespaces; [notify](configuration.md#notify), including its per-application `routes`).
+
+```yaml
+alerts:
+  - name: RunPaused                    # the alert name: letters, digits, _
+    expr: 'time() - max by (dir) (run_paused_timestamp_seconds{namespace="$namespace"}) < 1800'
+    severity: page                     # page / ticket (default) / info (recorded, never notified)
+    summary: "a run paused: {{ $labels.dir }}"   # Prometheus' template syntax works here
+    runbook: https://runbooks.example/run-paused # a URL
+  - name: MachineIdle
+    expr: 'max_over_time(jobs_running{namespace="$namespace"}[15m]) == 0'
+    for: 2m
+    activeWhen: 'max(experiment_active{namespace="$namespace"}) == 1'   # only while an experiment period is on
+    environments: [prod]               # optional: only these
+```
+
+- **`$namespace`** becomes the environment's namespace. Use it in every selector: `check` refuses an `expr` without
+  it (one declaration serves every environment, and dev's alert must not read prod's series). Every alert carries
+  `namespace=<app>-<env>` as a label, whatever `expr` aggregates away: the routing and the texts key on it.
+- **`activeWhen`** (optional) is a PromQL condition that limits the alert to the times it holds: rendered as
+  `(expr) and on() (activeWhen)`, so it must return a sample when active and nothing (or a false comparison)
+  otherwise. Typical: a 0/1 switch metric exported next to the target's other metrics. With the switch's source down
+  the condition is absent and the alert stays quiet: watch the source itself (e.g. the target's `ExternalTargetDown`
+  with `down.activeWhen` looking back with `last_over_time`).
+- `for` (default: fires at the first evaluation), `summary` (default `<app> <env>: <name>`).
+- Error budgets stay with `slos`: use `alerts` for conditions that need someone now and have no budget to burn.
 
 ## traffic
 

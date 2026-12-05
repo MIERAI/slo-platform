@@ -1382,6 +1382,69 @@
         "ticket": {
           "$ref": "#/definitions/receivers"
         },
+        "routes": {
+          "type": "array",
+          "description": "Extra receivers for the alerts of named applications (docs/configuration.md#routes), in addition to the severity receivers (Alertmanager continue): e.g. a silent phone notification around the clock for one application.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "receivers"
+            ],
+            "properties": {
+              "applications": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                },
+                "description": "Application names (app.yaml name): every namespace <app>-<env> except -dev / -staging. Note: shop also matches shop-api-<env>; use namespaces for exact names."
+              },
+              "namespaces": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                },
+                "description": "Exact namespaces (<app>-<env>)."
+              },
+              "severities": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "enum": [
+                    "page",
+                    "ticket",
+                    "info"
+                  ]
+                },
+                "default": [
+                  "page",
+                  "ticket"
+                ],
+                "description": "Which severities these receivers get (default page and ticket)."
+              },
+              "receivers": {
+                "$ref": "#/definitions/receivers"
+              }
+            },
+            "anyOf": [
+              {
+                "required": [
+                  "applications"
+                ]
+              },
+              {
+                "required": [
+                  "namespaces"
+                ]
+              }
+            ]
+          }
+        },
         "deadman": {
           "type": "object",
           "additionalProperties": false,

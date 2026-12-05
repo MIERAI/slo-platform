@@ -294,6 +294,32 @@ class Check(Tmp):
         self.edit(self.sf, lambda d: d.update(targets=[{"name": "m", "port": 1}, {"name": "m", "port": 2}]))
         self.assertProblem("targets: m twice")
 
+    def test_alerts_valid(self):
+        self.edit(self.sf, lambda d: d.update(alerts=[
+            {"name": "RunPaused", "expr": 'x{namespace="$namespace"} > 0', "severity": "page", "for": "2m",
+             "summary": "s", "runbook": "https://r.example/x", "activeWhen": "vector(1)", "environments": ["prod"]},
+            {"name": "Other_2", "expr": 'y{namespace="$namespace"}'}]))
+        self.assertEqual(self.check(self.d), [])
+
+    def test_alerts_refusals(self):
+        e = 'x{namespace="$namespace"}'
+        cases = [({"expr": e}, "alerts[0]: a name"),
+                 ({"name": "run-paused", "expr": e}, "alerts[0]: a name"),
+                 ({"name": "A"}, "alerts[A].expr: a PromQL expression is required"),
+                 ({"name": "A", "expr": "up == 0"}, 'select with namespace="$namespace"'),
+                 ({"name": "A", "expr": e, "severity": "warning"}, "severity: page, ticket or info"),
+                 ({"name": "A", "expr": e, "for": "a while"}, "for: 'a while' is not a duration"),
+                 ({"name": "A", "expr": e, "runbook": "run-paused"}, "runbook: a URL"),
+                 ({"name": "A", "expr": e, "activeWhen": ""}, "activeWhen: a PromQL expression"),
+                 ({"name": "A", "expr": e, "environments": ["qa"]}, "environments: 'qa' is not an environment"),
+                 ({"name": "A", "expr": e, "labels": {}}, "unknown key labels")]
+        for a, msg in cases:
+            with self.subTest(msg=msg):
+                self.edit(self.sf, lambda d, a=a: d.update(alerts=[a]))
+                self.assertProblem(msg)
+        self.edit(self.sf, lambda d: d.update(alerts=[{"name": "A", "expr": e}, {"name": "A", "expr": e}]))
+        self.assertProblem("alerts: A twice")
+
     def test_traffic_fields(self):
         self.edit(self.sf, lambda d: d["traffic"]["requests"][0].pop("port"))
         self.assertProblem("traffic.requests[0]: port required")

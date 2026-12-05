@@ -14,6 +14,15 @@ All notable changes; the format follows [Keep a Changelog](https://keepachangelo
   `ExternalTargetDown` (`down.severity` default ticket, `none` drops it; `down.for`; `down.activeWhen`, a PromQL
   condition that limits it to the times the target should be up). `check` validates the targets. Applications
   without `targets` render exactly as before.
+- app.yaml `alerts`: symptom alerts (events an error budget does not express: a run paused, no progress, a machine
+  idle) as one PrometheusRule `<name>-alerts` per environment — `expr` with `$namespace` (required by `check`),
+  `severity` (page / ticket / info), `for`, `summary`, `runbook`, `environments`, and `activeWhen`, a PromQL condition
+  joined with `and on()` that limits the alert to the times it holds (time windows, experiment periods). Every alert
+  carries `namespace=<app>-<env>`, so the routing and the texts apply as to any alert.
+- platform.yaml `notify.routes`: extra receivers for the alerts of named applications (`applications` or exact
+  `namespaces`, `severities` default page and ticket), any receiver type, with `continue` so the severity receivers
+  still get them; after the platform's silencing, before the severity routes. Without `routes` the Alertmanager
+  configuration is exactly as before. `scripts/notify-delivery.sh` checks the extra receiver end to end.
 
 ## [0.1.6] - 2026-11-24
 

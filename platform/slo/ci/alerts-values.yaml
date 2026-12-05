@@ -1,0 +1,16 @@
+# Render test (scripts/validate.sh): symptom alerts with every option.
+app: demo
+env: prod
+alerts:
+  - name: RunPaused
+    expr: 'time() - max by (dir) (run_paused_timestamp_seconds{namespace="$namespace"}) < 1800'
+    severity: page
+    summary: "a run paused: {{ $labels.dir }}"
+    runbook: https://runbooks.example/run-paused
+  - name: MachineIdle
+    expr: 'max_over_time(jobs_running{namespace="$namespace"}[15m]) == 0'
+    activeWhen: 'max(experiment_active{namespace="$namespace"}) == 1'
+    for: 2m
+    runbook: https://runbooks.example/machine-idle
+  - { name: DiskLow, expr: 'disk_free_bytes{namespace="$namespace"} < 10 * 2^30', for: 5m, severity: info }
+  - { name: DevOnly, expr: vector(1), environments: [dev] }

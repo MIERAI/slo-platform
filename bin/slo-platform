@@ -119,6 +119,8 @@ SCHEMA = {
             "page": {"type": "array", "items": {"type": "object", "required": ["type"], "properties": {
                 "type": {"enum": ["slack", "telegram", "discord", "email", "webhook", "pushover", "ntfy", "msteams", "mattermost"]}}}},
             "ticket": {"$ref": "#/properties/notify/properties/page"},
+            "routes": {"type": "array", "items": {"type": "object", "required": ["receivers"], "properties": {
+                "receivers": {"$ref": "#/properties/notify/properties/page"}}}},
             "deadman": {"type": "object", "minProperties": 1},
             "language": {"enum": ["en", "zh", "ja"]}}},
         "cluster": {"type": "string"},     # the root Application's Helm parameter; not written in platform.yaml
@@ -410,6 +412,45 @@ def check_targets(targets, envs, bad):
                     bad(f"{w}.down.activeWhen: a PromQL expression")
 
 
+ALERT_KEYS = {"name", "expr", "for", "severity", "summary", "runbook", "activeWhen", "environments"}
+ALERT_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def check_alerts(alerts, envs, bad):
+    """app.yaml alerts (docs/app-yaml.md#alerts): symptom alerts, one PrometheusRule per environment."""
+    if alerts is None:
+        return
+    if not isinstance(alerts, list) or not alerts:
+        bad("alerts: a non-empty list")
+        return
+    seen = set()
+    for i, a in enumerate(alerts):
+        if not isinstance(a, dict) or not isinstance(a.get("name"), str) or not ALERT_NAME.match(a["name"]):
+            bad(f"alerts[{i}]: a name (an alert name: letters, digits, _) is required")
+            continue
+        an, w = a["name"], f"alerts[{a['name']}]"
+        if an in seen:
+            bad(f"alerts: {an} twice")
+        seen.add(an)
+        for k in sorted(set(a) - ALERT_KEYS):
+            bad(f"{w}: unknown key {k}")
+        for k in ("expr", "activeWhen"):
+            if (k == "expr" or k in a) and not (isinstance(a.get(k), str) and a[k].strip()):
+                bad(f"{w}.{k}: a PromQL expression is required" if k == "expr" else f"{w}.{k}: a PromQL expression")
+        if isinstance(a.get("expr"), str) and a["expr"].strip() and "$namespace" not in a["expr"]:
+            bad(f"{w}.expr: select with namespace=\"$namespace\" (the environment's namespace), or every "
+                "environment's alert reads every environment's series")
+        if a.get("severity", "ticket") not in ("page", "ticket", "info"):
+            bad(f"{w}.severity: page, ticket or info")
+        if "for" in a and not DURATION.match(str(a["for"])):
+            bad(f"{w}.for: {a['for']!r} is not a duration (e.g. 5m)")
+        if "runbook" in a and not re.match(HTTP_URL, str(a["runbook"])):
+            bad(f"{w}.runbook: a URL")
+        if "summary" in a and not isinstance(a["summary"], str):
+            bad(f"{w}.summary: a string")
+        check_env_list(w, a.get("environments"), envs, bad)
+
+
 def check_app(d, app_dir, problems, rel=None):
     """One <apps>/<app>/app.yaml (docs/app-yaml.md); rel: its directory as the messages name it (default apps/<app>).
     Returns {env names}, {slo name: environments or None}."""
@@ -529,6 +570,7 @@ def check_app(d, app_dir, problems, rel=None):
                         bad(f"slos[{sn}].environments: {e!r} is not an environment")
         slos[sn] = set(se) if se else None
     check_targets(d.get("targets"), envs, bad)
+    check_alerts(d.get("alerts"), envs, bad)
     t = d.get("traffic")
     if t is not None:
         if not isinstance(t, dict):
