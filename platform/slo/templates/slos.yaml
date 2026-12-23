@@ -21,7 +21,10 @@ environment, and the namespace becomes a label of the recording rules and alerts
   bool:         a 0/1 gauge made elsewhere (1 = good), e.g. platform/cnpg's cnpg:wal_archive_keeps_up:bool.
   ratio:        bad = errors.metric{namespace, errors.matchers}  among  total.metric{namespace, total.matchers}: two
                 counters, e.g. orders not processed in time among orders created (asynchronous pipelines). Both
-                must exist (export them at 0): an absent error counter is "SLI absent", not zero errors.
+                must exist (export them at 0): an absent error counter is "SLI absent", not zero errors. Pyrra
+                writes one absent rule per metric name: when errors and total are the same counter told apart by
+                matchers it only watches total, so the chart adds SLOMetricAbsent for the errors selector then
+                (PrometheusRule <id>-absent).
 Optional per slo: environments (only these), severities (merged over .Values.severities), runbook (anchor),
 minFailures (availability, latency, ratio; default .Values.minFailures).
 
@@ -149,6 +152,26 @@ spec:
     {{- end }}
   alerting:
     severities: {{ toJson $severities }}
+{{- if and (eq $kind "ratio") (eq $sli.errors.metric $sli.total.metric) }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $id }}-absent
+  namespace: {{ $.Release.Namespace }}
+spec:
+  groups:
+    - name: {{ $.Release.Namespace }}.{{ $id }}.absent
+      rules:
+        # errors and total are one metric name: Pyrra's absent rule only watches total
+        - alert: SLOMetricAbsent
+          expr: {{ printf "absent(%s{%s}) == 1" $sli.errors.metric (join ", " (compact (list (printf "namespace=%q" $.Release.Namespace) $sli.errors.matchers))) | quote }}
+          for: 10m
+          labels: { severity: {{ $severities.absent | quote }}, namespace: {{ $.Release.Namespace | quote }}, slo: {{ $id | quote }} }
+          annotations:
+            summary: {{ printf "%s %s: %s SLO has no data: its error counter is absent" $.Values.app $.Values.env .name | quote }}
+            runbook: {{ printf "%s#slometricabsent" $.Values.runbook | quote }}
+{{- end }}
 {{- if $gated }}
 {{- $w := toString (.window | default "28d") }}
 {{- $wn := regexFind "^[0-9]+" $w }}

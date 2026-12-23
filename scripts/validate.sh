@@ -68,7 +68,7 @@ done
 
 # alertmanager_check <root chart rendering> <dir>: platform-monitoring's Alertmanager configuration passes amtool
 # check-config (the Alertmanager version kube-prometheus-stack runs); its texts render every alert of
-# platform/root/ci/notify/alerts.json in every form a receiver uses
+# platform/root/ci/notify/alerts.json and the SLOMetricAbsent of absent.json in every form a receiver uses
 alertmanager_check() {
   local info t out
   rm -rf "$2"
@@ -80,7 +80,21 @@ alertmanager_check() {
         --template.text="{{ template \"$t\" . }}")
       case "$out" in *storefront-prod*) ;; *) echo "✗ template $t: $out"; exit 1 ;; esac
     done
-    info="$info, texts render"
+    # an SLO without data is not one that burns: SLOMetricAbsent (platform/root/ci/notify/absent.json, with the
+    # summary and runbook Pyrra gives it) must say "absent" in the title and the body, and link its own runbook section
+    word=$($AMTOOL template render --template.glob="$2/*.tmpl" --template.data=platform/root/ci/notify/absent.json \
+      --template.text='{{ template "slo.l.absent" }}')
+    for t in slo.title slo.text slo.telegram slo.email.html slo.ntfy; do
+      out=$($AMTOOL template render --template.glob="$2/*.tmpl" --template.data=platform/root/ci/notify/absent.json \
+        --template.text="{{ template \"$t\" . }}")
+      case "$out" in *burning*|*order-pipeline*) echo "✗ template $t (SLOMetricAbsent) reads like a burn: $out"; exit 1 ;; esac
+      case "$t:$out" in
+        slo.title:*"($word)"*|slo.text:*"#slometricabsent"*|slo.telegram:*"($word)"*"#slometricabsent"*) ;;
+        slo.email.html:*"($word)"*"#slometricabsent"*|slo.ntfy:*"($word)"*"#slometricabsent"*) ;;
+        *) echo "✗ template $t (SLOMetricAbsent) does not say the metric is absent: $out"; exit 1 ;;
+      esac
+    done
+    info="$info, texts render (SLOMetricAbsent says absent)"
   fi
   echo "    amtool: $info"
 }

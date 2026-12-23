@@ -16,6 +16,9 @@ slos:
     ratio:
       errors: { metric: client_events_total, matchers: 'kind="error"' }
       total: { metric: client_events_total, matchers: 'kind="session"' }
+  - name: jobs-done                # two different counters
+    objective: 99
+    ratio: { errors: { metric: jobs_overdue_total }, total: { metric: jobs_created_total } }
   - name: backup-fresh
     objective: 99
     age: { metric: backup_last_success_timestamp_seconds, max: 2h }

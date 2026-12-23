@@ -1,0 +1,38 @@
+# ratio: both counters must exist. An error counter that is not there (a wrong name or label, a counter that only
+# appears at the first error) would otherwise read as "no errors", for ever.
+rule_files: [generated/rules/webapp-prod.yaml]
+evaluation_interval: 1m
+tests:
+  - name: errors and total are one counter told apart by a label, the error series is missing, SLI absent ticket
+    interval: 1m
+    input_series:
+      - series: 'client_events_total{namespace="webapp-prod", kind="session"}'
+        values: '0+10x200'
+    promql_expr_test:
+      - expr: count by (severity) (ALERTS{alertname="SLOMetricAbsent", alertstate="firing", slo="webapp-client-errors"})
+        eval_time: 3h
+        exp_samples:
+          - { labels: '{severity="ticket"}', value: 1 }
+
+  - name: both series exist (the error counter at 0), nothing fires
+    interval: 1m
+    input_series:
+      - series: 'client_events_total{namespace="webapp-prod", kind="session"}'
+        values: '0+10x200'
+      - series: 'client_events_total{namespace="webapp-prod", kind="error"}'
+        values: '0x200'
+    promql_expr_test:
+      - expr: count(ALERTS{alertstate="firing", slo="webapp-client-errors"})
+        eval_time: 3h
+        exp_samples: []
+
+  - name: two different counters, the error counter is missing, SLI absent ticket (Pyrra's own rule)
+    interval: 1m
+    input_series:
+      - series: 'jobs_created_total{namespace="webapp-prod"}'
+        values: '0+10x200'
+    promql_expr_test:
+      - expr: count by (severity) (ALERTS{alertname="SLOMetricAbsent", alertstate="firing", slo="webapp-jobs-done"})
+        eval_time: 3h
+        exp_samples:
+          - { labels: '{severity="ticket"}', value: 1 }
