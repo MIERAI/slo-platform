@@ -370,6 +370,86 @@ SLI_TYPES = {   # SLI type: required fields (docs/app-yaml.md); probe: service+p
 }
 
 
+# slos: every key and value the slo chart reads (platform/slo/templates/slos.yaml). A misspelt key used to be ignored
+# (`enviroments` put the SLO in every environment) and a bad value only failed in the cluster, where the chart's
+# render error stops every SLO of the application.
+SLO_KEYS = {"name", "objective", "description", "window", "runbook", "severities", "environments", "minFailures"}
+SLI_KEYS = {
+    "availability": {"metric", "matchers", "errors"},
+    "latency": {"metric", "matchers", "threshold"},
+    "probe": {"service", "port", "path", "url", "prober", "module", "interval"},
+    "age": {"metric", "matchers", "max", "absent"},
+    "ratio": {"errors", "total"},
+    "bool": {"metric", "matchers"},
+}
+SLO_SEVERITIES = ("fastBurn", "mediumBurn", "slowBurn", "longTermBurn", "absent")
+SLO_WINDOW = re.compile(r"^[1-9][0-9]*(m|h|d|w)$")        # one number and unit: the chart computes with it
+AGE_MAX = re.compile(r"^[1-9][0-9]*(s|m|h|d)$")           # as the chart parses it
+METRIC = re.compile(r"^[a-zA-Z_:][a-zA-Z0-9_:]*$")
+ANCHOR = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def check_slo_fields(s, t, sli, w, bad):
+    """One slo's keys and values (docs/app-yaml.md#slos); t, sli: its SLI type and mapping (None: not exactly one)."""
+    for k in sorted(set(s) - SLO_KEYS - set(SLI_TYPES)):
+        bad(f"{w}: unknown key {k}")
+    if "window" in s and not (isinstance(s["window"], str) and SLO_WINDOW.match(s["window"])):
+        bad(f"{w}.window: {s['window']!r} is not a window (one number and unit: 28d, 4w, 7d)")
+    if "description" in s and not isinstance(s["description"], str):
+        bad(f"{w}.description: a string")
+    if "runbook" in s and not (isinstance(s["runbook"], str) and ANCHOR.match(s["runbook"])):
+        bad(f"{w}.runbook: an anchor of the platform runbook (e.g. error-budget-burn), not {s['runbook']!r}")
+    sev = s.get("severities")
+    if sev is not None:
+        if not isinstance(sev, dict):
+            bad(f"{w}.severities: a mapping of {', '.join(SLO_SEVERITIES)}")
+        else:
+            for k, v in sev.items():
+                if k not in SLO_SEVERITIES:
+                    bad(f"{w}.severities: unknown key {k} ({', '.join(SLO_SEVERITIES)})")
+                elif v not in ("page", "ticket", "info"):
+                    bad(f"{w}.severities.{k}: page, ticket or info (recorded, never notified), not {v!r}")
+    if not isinstance(sli, dict):
+        return
+    for k in sorted(set(sli) - SLI_KEYS[t]):
+        bad(f"{w}.{t}: unknown key {k}")
+    sides = [(f"{w}.{t}.{k}", sli[k]) for k in ("errors", "total") if isinstance(sli.get(k), dict)] if t == "ratio" \
+        else [(f"{w}.{t}", sli)]
+    for where, m in sides:
+        if t == "ratio":
+            for k in sorted(set(m) - {"metric", "matchers"}):
+                bad(f"{where}: unknown key {k}")
+        if "metric" in m and not (isinstance(m["metric"], str) and METRIC.match(m["metric"])):
+            bad(f"{where}.metric: a metric name, not {m['metric']!r} (labels go in matchers)")
+        if "matchers" in m and not (isinstance(m["matchers"], str) and m["matchers"].strip()):
+            bad(f"{where}.matchers: PromQL label matchers as a string, e.g. 'app=\"web\"'")
+    if t == "availability" and "errors" in sli and not (isinstance(sli["errors"], str) and sli["errors"].strip()):
+        bad(f"{w}.availability.errors: PromQL label matchers as a string, e.g. 'code=~\"5..\"'")
+    if t == "latency" and "threshold" in sli:
+        th = sli["threshold"]
+        try:
+            ok = not isinstance(th, bool) and isinstance(th, (int, float, str)) and float(th) > 0
+        except ValueError:
+            ok = False
+        if not ok:
+            bad(f"{w}.latency.threshold: a bucket edge in seconds (e.g. \"0.25\"), not {th!r}")
+    if t == "age" and "max" in sli and not AGE_MAX.match(str(sli["max"])):
+        bad(f"{w}.age.max: {sli['max']!r} is not an age (one number and unit: 90s, 26h, 7d)")
+    if t == "probe":
+        if "interval" in sli and not DURATION.match(str(sli["interval"])):
+            bad(f"{w}.probe.interval: {sli['interval']!r} is not a duration (e.g. 15s)")
+        p = sli.get("port")
+        if "port" in sli and (not isinstance(p, int) or isinstance(p, bool) or not 0 < p < 65536):
+            bad(f"{w}.probe.port: a port number, not {p!r}")
+        if "path" in sli and not str(sli["path"]).startswith("/"):
+            bad(f"{w}.probe.path: must start with /")
+        if "url" in sli and not re.match(HTTP_URL, str(sli["url"])):
+            bad(f"{w}.probe.url: an http(s) URL, not {sli['url']!r}")
+        for k in ("service", "prober", "module"):
+            if k in sli and not (isinstance(sli[k], str) and sli[k].strip()):
+                bad(f"{w}.probe.{k}: a string")
+
+
 TARGET_KEYS = {"name", "port", "path", "interval", "scheme", "address", "environments", "down"}
 IPV4 = re.compile(r"^((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])$")
 HOSTNAME = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9]([-A-Za-z0-9]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([-A-Za-z0-9]{0,61}[A-Za-z0-9])?)*$")
@@ -600,6 +680,8 @@ def check_app(d, app_dir, problems, rel=None, standalone=None):
                 if t == "age" and sli.get("absent", "stale") not in ("stale", "unknown"):
                     bad(f"slos[{sn}].age.absent: stale (default: a metric that disappears grows old) or unknown, "
                         f"not {sli['absent']!r}")
+        check_slo_fields(s, types[0] if len(types) == 1 else None, s[types[0]] if len(types) == 1 else None,
+                         f"slos[{sn}]", bad)
         if "minFailures" in s:
             mf = s["minFailures"]
             if not isinstance(mf, int) or isinstance(mf, bool) or mf < 1:

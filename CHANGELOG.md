@@ -10,6 +10,21 @@ All notable changes; the format follows [Keep a Changelog](https://keepachangelo
   request path: retire the SLO or restrict its `environments`), and keep the workload label when dropping matchers
   (without it a caller's own routes look like a rename). `docs/app-yaml.md`: the same note for `availability`.
 
+### Fixed
+- The "SLI absent" ticket read like a burn: Pyrra gives `SLOMetricAbsent` the SLO's summary ("… is burning its
+  error budget") and runbook anchor, and the title showed only the SLO's name. The notification texts (en / zh / ja)
+  now put "metric absent" in the title, replace the summary with "No data: … It is not burning its budget", and link
+  the runbook's `SLOMetricAbsent` section. CI renders such an alert in every form a receiver uses.
+- `ratio` SLOs whose `errors` and `total` are the same counter told apart by matchers: a missing error series raised
+  nothing (Pyrra writes one absent rule per metric name and only watched `total`), although the documentation said
+  it is "SLI absent" — a misspelt label read as zero errors for ever. The slo chart now adds `SLOMetricAbsent` for
+  the `errors` selector in that case (`PrometheusRule <slo>-absent`, for 10m). Other SLOs render as before.
+- `check` validates every key and value of an SLO (it only looked at the name, the objective and the SLI's required
+  fields): unknown keys (`enviroments`, `windw`, a misspelt SLI field), `window`, `severities` (keys and values),
+  `runbook`, metric names, `latency.threshold`, `age.max`, the probe's fields. `window: banana`, a made-up severity
+  and `age.max: 1h30m` passed `check`; the last one then failed the chart in the cluster, stopping every SLO of the
+  application. **Stricter**: a declaration with such a key or value is now refused.
+
 ### Changed
 - **`age` SLOs burn when the metric disappears.** The freshness rule read the gauge directly: when it was no longer
   scraped — the exporter down, or the whole machine with the job on it, the commonest way a backup stops — the rule

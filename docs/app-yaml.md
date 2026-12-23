@@ -82,7 +82,10 @@ that environment's namespace: recording rules and multi-window burn-rate alerts.
 Common fields: `name`, `objective` (percent), `description`, `window` (default `28d`), `runbook` (anchor in the
 platform runbook; default `error-budget-burn`, `latency` for latency SLOs), `severities` (merged over fast / medium
 burn = page, slow burn, long-term burn and absent SLI = ticket), `environments`, `minFailures`
-([below](#low-traffic-minfailures)). Exactly one SLI type:
+([below](#low-traffic-minfailures)). Exactly one SLI type. `check` (and `render --standalone`) refuses keys it does
+not know, here and inside the SLI, and values the chart cannot use — a `window` that is not one number and unit
+(`28d`, `4w`), a severity other than `page` / `ticket` / `info`, an `age.max` like `1h30m` — so a typo fails on the
+pull request instead of putting the SLO where it does not belong or stopping the application's SLOs in the cluster:
 
 | Type | Fields | good / valid |
 |---|---|---|
@@ -117,7 +120,8 @@ burn = page, slow burn, long-term burn and absent SLI = ticket), `environments`,
   that is *unset on purpose* while its value cannot be known (then: no data, no burn, "SLI absent" after a few
   minutes — the behaviour before this option existed).
 - **`ratio`**: both counters exist from the start (export them at 0): an absent error counter is "SLI absent", not
-  zero errors.
+  zero errors — a ticket after about 10 minutes, whether the two are different counters or one counter told apart by
+  `matchers`.
 - **`probe`**: the URL answers 2xx within 5s (`http_2xx`). `service` / `port` / `path` resolve to
   `http://<service>.<namespace>.svc:<port><path>`; `url` probes anything else, and `prober: host:port` uses another
   blackbox exporter (probing from another machine, as users outside the cluster see it).
