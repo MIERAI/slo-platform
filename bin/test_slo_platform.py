@@ -311,6 +311,69 @@ class Check(Tmp):
         self.edit(self.sf, lambda d: d.update(targets=[{"name": "m", "port": 1}, {"name": "m", "port": 2}]))
         self.assertProblem("targets: m twice")
 
+    def test_slo_min_failures_and_age_absent(self):
+        def slo(d, kind, **fields):
+            s = next(s for s in d["slos"] if kind in s)
+            s.update({k: v for k, v in fields.items() if k != "sli"})
+            s[kind].update(fields.get("sli", {}))
+        self.edit(self.sf, lambda d: (slo(d, "availability", minFailures=5), slo(d, "ratio", minFailures=1),
+                                      slo(d, "age", sli={"absent": "stale"})))
+        self.assertEqual(self.check(self.d), [])
+        for v in (0, 1.5, "3", True):
+            with self.subTest(minFailures=v):
+                self.edit(self.sf, lambda d, v=v: slo(d, "availability", minFailures=v))
+                self.assertProblem("minFailures: a whole number >= 1")
+        self.edit(self.sf, lambda d: (slo(d, "availability", minFailures=2), slo(d, "probe", minFailures=2)))
+        self.assertProblem("minFailures: only for availability, latency and ratio")
+        self.edit(self.sf, lambda d: (next(s for s in d["slos"] if "probe" in s).pop("minFailures"),
+                                      slo(d, "age", sli={"absent": "zero"})))
+        self.assertProblem("age.absent: stale (default")
+
+    def test_slo_typos_and_bad_values(self):
+        """Every key and value of an slo is checked here, not in the cluster."""
+        def slo(d, kind, sli=None, **fields):
+            s = next(s for s in d["slos"] if kind in s)
+            s.update(fields)
+            s[kind].update(sli or {})
+        cases = [
+            ("availability", {"enviroments": ["prod"]}, None, "unknown key enviroments"),
+            ("availability", {"windw": "7d"}, None, "unknown key windw"),
+            ("availability", {"window": "banana"}, None, "window: 'banana' is not a window"),
+            ("availability", {"window": "1h30m"}, None, "window: '1h30m' is not a window"),
+            ("availability", {"window": 28}, None, "window: 28 is not a window"),
+            ("availability", {"severities": {"fastBurn": "loud"}}, None, "severities.fastBurn: page, ticket or info"),
+            ("availability", {"severities": {"fast": "page"}}, None, "severities: unknown key fast"),
+            ("availability", {"severities": "page"}, None, "severities: a mapping"),
+            ("availability", {"runbook": "https://x.example/#a"}, None, "runbook: an anchor"),
+            ("availability", {"description": 3}, None, "description: a string"),
+            ("availability", {}, {"metric": 'http_requests_total{code="500"}'}, "availability.metric: a metric name"),
+            ("availability", {}, {"matcher": 'app="web"'}, "availability: unknown key matcher"),
+            ("availability", {}, {"errors": ["5.."]}, "availability.errors: PromQL label matchers"),
+            ("latency", {}, {"threshold": "fast"}, "latency.threshold: a bucket edge"),
+            ("latency", {}, {"threshold": 0}, "latency.threshold: a bucket edge"),
+            ("age", {}, {"max": "1h30m"}, "age.max: '1h30m' is not an age"),
+            ("age", {}, {"maximum": "1h"}, "age: unknown key maximum"),
+            ("ratio", {}, {"errors": {"metric": "a_total", "matcher": "x"}}, "ratio.errors: unknown key matcher"),
+            ("ratio", {}, {"total": {"metric": "a total"}}, "ratio.total.metric: a metric name"),
+            ("probe", {}, {"interval": "often"}, "probe.interval: 'often' is not a duration"),
+            ("probe", {}, {"port": "http"}, "probe.port: a port number"),
+            ("probe", {}, {"url": "example.com"}, "probe.url: an http(s) URL"),
+            ("probe", {}, {"timeout": "5s"}, "probe: unknown key timeout"),
+        ]
+        original = read(self.sf)
+        for kind, fields, sli, msg in cases:
+            with self.subTest(msg=msg):
+                with open(self.sf, "w") as f:
+                    f.write(original)
+                self.edit(self.sf, lambda d, kind=kind, fields=fields, sli=sli: slo(d, kind, sli, **fields))
+                self.assertProblem(msg)
+        with open(self.sf, "w") as f:
+            f.write(original)
+        self.edit(self.sf, lambda d: (slo(d, "availability", window="4w", runbook="error-budget-burn", description="x",
+                                          severities={"slowBurn": "page", "absent": "info"}),
+                                      slo(d, "latency", {"threshold": 0.25}), slo(d, "age", {"max": "7d"})))
+        self.assertEqual(self.check(self.d), [])
+
     def test_no_components(self):
         """components may be left out by an application that only observes (slos / targets / alerts)."""
         def only(d, **keep):

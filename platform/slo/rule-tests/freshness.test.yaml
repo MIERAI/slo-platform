@@ -1,0 +1,72 @@
+# Freshness (age): the budget burns when the job stops succeeding — whether its exporter still answers or the whole
+# machine is gone and the metric with it.
+rule_files: [generated/rules/webapp-prod.yaml]
+evaluation_interval: 1m
+tests:
+  - name: the exporter answers, the time of the last good run no longer moves, pages once it is older than max
+    interval: 1m
+    input_series:
+      - series: 'backup_last_success_timestamp_seconds{namespace="webapp-prod", job="host"}'
+        values: '0x600'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="ErrorBudgetBurn", alertstate="firing", severity="page", slo="webapp-backup-fresh"})
+        eval_time: 110m
+        exp_samples: []
+      - expr: count(ALERTS{alertname="ErrorBudgetBurn", alertstate="firing", severity="page", slo="webapp-backup-fresh"}) > bool 0
+        eval_time: 150m
+        exp_samples:
+          - { labels: '{}', value: 1 }
+
+  - name: the machine is gone after an hour and the metric with it, pages all the same
+    interval: 1m
+    input_series:
+      - series: 'backup_last_success_timestamp_seconds{namespace="webapp-prod", job="host"}'
+        values: '0x60 stale'
+    promql_expr_test:
+      - expr: slo:age_within_max:bool{slo_age="webapp-backup-fresh"}
+        eval_time: 90m
+        exp_samples:
+          - { labels: 'slo:age_within_max:bool{namespace="webapp-prod", slo_age="webapp-backup-fresh"}', value: 1 }
+      - expr: slo:age_within_max:bool{slo_age="webapp-backup-fresh"}
+        eval_time: 150m
+        exp_samples:
+          - { labels: 'slo:age_within_max:bool{namespace="webapp-prod", slo_age="webapp-backup-fresh"}', value: 0 }
+      - expr: count(ALERTS{alertname="ErrorBudgetBurn", alertstate="firing", severity="page", slo="webapp-backup-fresh"}) > bool 0
+        eval_time: 150m
+        exp_samples:
+          - { labels: '{}', value: 1 }
+      - expr: count(ALERTS{alertname="ErrorBudgetBurn", alertstate="firing", severity="page", slo="webapp-backup-fresh"}) > bool 0
+        eval_time: 8h
+        exp_samples:
+          - { labels: '{}', value: 1 }
+
+  - name: a metric that never appeared is a ticket (SLI absent), not a burn
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="webapp-prod", job="host"}'
+        values: '1x600'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="ErrorBudgetBurn", alertstate="firing", slo="webapp-backup-fresh"})
+        eval_time: 3h
+        exp_samples: []
+      - expr: count by (severity) (ALERTS{alertname="SLOMetricAbsent", alertstate="firing", slo="webapp-backup-fresh"})
+        eval_time: 3h
+        exp_samples:
+          - { labels: '{severity="ticket"}', value: 1 }
+
+  - name: 'absent: unknown — a gauge that is unset does not burn, it is a ticket (SLI absent)'
+    interval: 1m
+    input_series:
+      - series: 'processed_through_timestamp_seconds{namespace="webapp-prod", job="web"}'
+        values: '0x60 stale'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="ErrorBudgetBurn", alertstate="firing", slo="webapp-watermark"})
+        eval_time: 150m
+        exp_samples: []
+      - expr: count(ALERTS{alertname="ErrorBudgetBurn", alertstate="firing", slo="webapp-watermark"})
+        eval_time: 8h
+        exp_samples: []
+      - expr: count by (severity) (ALERTS{alertname="SLOMetricAbsent", alertstate="firing", slo="webapp-watermark"})
+        eval_time: 150m
+        exp_samples:
+          - { labels: '{severity="ticket"}', value: 1 }

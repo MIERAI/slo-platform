@@ -73,7 +73,9 @@ slos:
       web cannot ask the database (unknown is not fresh, but not stale either; order-intake pages then).
     runbook: order-pipeline
     objective: 99.5
-    age: { metric: orders_processed_through_timestamp_seconds, matchers: 'app="web"', max: 60s }
+    # absent: unknown — web unsets the gauge on purpose while it cannot ask the database; the default (stale) would
+    # count the last value it saw and burn
+    age: { metric: orders_processed_through_timestamp_seconds, matchers: 'app="web"', max: 60s, absent: unknown }
   - name: order-completeness
     description: Orders processed within 5 minutes of their creation, among the orders created. An order still
       pending after 5 minutes is counted lost once (orders_overdue_total), even if processed later. Blind while web

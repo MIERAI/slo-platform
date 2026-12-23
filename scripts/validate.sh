@@ -18,6 +18,8 @@
 #   - every SLO of the examples is named by an experiment's expect.fire (scripts/generate-experiments.py --check)
 #   - the standalone example (examples/standalone, docs/standalone.md) rendered without a cluster: promtool accepts
 #     the Prometheus configuration with the generated rules and scrape configuration, amtool Alertmanager's
+#   - the generated rules behave as the scenarios of platform/slo/rule-tests say (scripts/rule-tests.sh: promtool
+#     test rules — which alert fires when, which stays quiet)
 # Then scripts/test.sh (unit tests), when present. Portable: macOS bash 3 and Linux.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -66,7 +68,7 @@ done
 
 # alertmanager_check <root chart rendering> <dir>: platform-monitoring's Alertmanager configuration passes amtool
 # check-config (the Alertmanager version kube-prometheus-stack runs); its texts render every alert of
-# platform/root/ci/notify/alerts.json in every form a receiver uses
+# platform/root/ci/notify/alerts.json and the SLOMetricAbsent of absent.json in every form a receiver uses
 alertmanager_check() {
   local info t out
   rm -rf "$2"
@@ -78,7 +80,21 @@ alertmanager_check() {
         --template.text="{{ template \"$t\" . }}")
       case "$out" in *storefront-prod*) ;; *) echo "✗ template $t: $out"; exit 1 ;; esac
     done
-    info="$info, texts render"
+    # an SLO without data is not one that burns: SLOMetricAbsent (platform/root/ci/notify/absent.json, with the
+    # summary and runbook Pyrra gives it) must say "absent" in the title and the body, and link its own runbook section
+    word=$($AMTOOL template render --template.glob="$2/*.tmpl" --template.data=platform/root/ci/notify/absent.json \
+      --template.text='{{ template "slo.l.absent" }}')
+    for t in slo.title slo.text slo.telegram slo.email.html slo.ntfy; do
+      out=$($AMTOOL template render --template.glob="$2/*.tmpl" --template.data=platform/root/ci/notify/absent.json \
+        --template.text="{{ template \"$t\" . }}")
+      case "$out" in *burning*|*order-pipeline*) echo "✗ template $t (SLOMetricAbsent) reads like a burn: $out"; exit 1 ;; esac
+      case "$t:$out" in
+        slo.title:*"($word)"*|slo.text:*"#slometricabsent"*|slo.telegram:*"($word)"*"#slometricabsent"*) ;;
+        slo.email.html:*"($word)"*"#slometricabsent"*|slo.ntfy:*"($word)"*"#slometricabsent"*) ;;
+        *) echo "✗ template $t (SLOMetricAbsent) does not say the metric is absent: $out"; exit 1 ;;
+      esac
+    done
+    info="$info, texts render (SLOMetricAbsent says absent)"
   fi
   echo "    amtool: $info"
 }
@@ -188,6 +204,10 @@ echo "  promtool: valid configuration, $(sed -n 's/.*SUCCESS: \([0-9]* rules\) f
 $AMTOOL check-config "$tmp/standalone/generated/alertmanager/alertmanager.yml" > "$tmp/amtool.log" 2>&1 \
   || { sed 's/^/    /' "$tmp/amtool.log"; echo "✗ amtool check-config (standalone)"; exit 1; }
 echo "  amtool: valid configuration, $(sed -n 's/^ - \([0-9]* receivers\)$/\1/p' "$tmp/amtool.log")"
+
+echo "• rule behaviour (platform/slo/rule-tests, promtool test rules)"
+scripts/rule-tests.sh | sed 's/^/  /'
+[ "${PIPESTATUS[0]}" -eq 0 ] || { echo "✗ the generated rules do not behave as the scenarios say (see above)"; exit 1; }
 
 echo "• experiment exporter"
 "$PY" -I -m py_compile platform/experiments/exporter.py

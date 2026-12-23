@@ -1,0 +1,20 @@
+{
+  "receiver": "ticket",
+  "status": "firing",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {"alertname": "SLOMetricAbsent", "namespace": "storefront-prod", "slo": "storefront-order-freshness",
+                 "severity": "ticket"},
+      "annotations": {"summary": "storefront prod: order-freshness SLO 99.5% is burning its error budget",
+                      "runbook": "https://github.com/MIERAI/slo-platform/blob/main/docs/runbook.md#order-pipeline"},
+      "startsAt": "2026-11-21T09:00:00Z", "endsAt": "0001-01-01T00:00:00Z", "generatorURL": "http://prometheus/graph",
+      "fingerprint": "b1"
+    }
+  ],
+  "groupLabels": {"alertname": "SLOMetricAbsent", "namespace": "storefront-prod"},
+  "commonLabels": {"alertname": "SLOMetricAbsent", "namespace": "storefront-prod", "slo": "storefront-order-freshness",
+                   "severity": "ticket"},
+  "commonAnnotations": {},
+  "externalURL": "http://alertmanager"
+}

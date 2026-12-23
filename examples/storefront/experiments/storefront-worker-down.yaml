@@ -4,7 +4,8 @@ hypothesis: >-
   Prediction, written before the run: order-freshness pages — the next order after the failure (dev: one every
   10-20s by day, minutes at night) is 60s old ~1.5 min later (check 10s + scrape 15s + rule 15s), then 4.2 min of
   stale samples make 7% of the hour (14x a 0.5% budget), plus for 2m: ~8 min by day. order-completeness pages too:
-  orders become overdue 5 min after creation, the first one already exceeds 14x a 0.1% budget, plus for 2m: ~8 min.
+  orders become overdue 5 min after creation, the first one already exceeds 14x a 0.1% budget and the second
+  (seconds later by day) makes it a page (minFailures 2), plus for 2m: ~8 min.
   order-intake and the page SLOs stay quiet. After the fault the backlog drains in seconds.
 namespace: storefront-dev
 fault:

@@ -221,6 +221,10 @@ def plan_slo(app, slo, env, objs):
             metric, matchers = t["metric"], t.get("matchers")
             sli_text = f"{e['metric']} among {t['metric']}{{{t.get('matchers')}}}"
         else:
+            if kind == "age" and sli.get("absent", "stale") != "unknown":
+                return None, ("the last value of the gauge keeps counting when its pods are gone (age.absent: stale, "
+                              "the default): the SLO burns once that value is older than max, and how to stop the "
+                              "job is the application's — write the experiment by hand")
             sel, why = selector_from_matchers(sli.get("matchers"), pods)
             if not sel:
                 return None, why
