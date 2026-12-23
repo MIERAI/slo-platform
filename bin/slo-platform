@@ -597,6 +597,15 @@ def check_app(d, app_dir, problems, rel=None, standalone=None):
                                if not isinstance(sli.get(k), dict) or "metric" not in sli[k]]
                 if missing:
                     bad(f"slos[{sn}].{t}: {', '.join(missing)} required")
+                if t == "age" and sli.get("absent", "stale") not in ("stale", "unknown"):
+                    bad(f"slos[{sn}].age.absent: stale (default: a metric that disappears grows old) or unknown, "
+                        f"not {sli['absent']!r}")
+        if "minFailures" in s:
+            mf = s["minFailures"]
+            if not isinstance(mf, int) or isinstance(mf, bool) or mf < 1:
+                bad(f"slos[{sn}].minFailures: a whole number >= 1, not {mf!r}")
+            elif types and types[0] not in ("availability", "latency", "ratio"):
+                bad(f"slos[{sn}].minFailures: only for availability, latency and ratio SLOs (events are counted)")
         se = s.get("environments")
         if se is not None:
             if not isinstance(se, list) or not se:

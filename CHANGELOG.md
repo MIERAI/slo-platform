@@ -11,6 +11,21 @@ All notable changes; the format follows [Keep a Changelog](https://keepachangelo
   (without it a caller's own routes look like a rename). `docs/app-yaml.md`: the same note for `availability`.
 
 ### Changed
+- **`age` SLOs burn when the metric disappears.** The freshness rule read the gauge directly: when it was no longer
+  scraped — the exporter down, or the whole machine with the job on it, the commonest way a backup stops — the rule
+  had no result, nothing burned, and only the "SLI absent" ticket was left. It now reads the last value seen within
+  `max` + 1 day (`last_over_time`), so the age keeps growing and the SLO pages like a job that fails while its
+  exporter answers; after `max` + 1 day without the metric "SLI absent" takes over. **Behaviour change**: a gauge
+  that is unset on purpose while its value is unknown now burns — set `age: { …, absent: unknown }` to keep the old
+  rule (examples/storefront's order-freshness does). `generate-experiments` writes its age experiment ("pods gone →
+  SLI absent, no burn") only for `absent: unknown`; delete a generated one of an SLO you leave at the default.
+- **A single failure no longer pages at low traffic**: `minFailures` (per SLO; chart default 2) for `availability`,
+  `latency` and `ratio` SLOs — a burn alert of severity `page` needs at least that many failed events within its
+  long window. One failed request of four in an hour was 25× the budget rate of a 99% objective and paged. Pyrra's
+  alert of a page tier now carries `severity: page-candidate-<tier>` (notified to nobody) and a rule of the slo chart
+  (`PrometheusRule <slo>-page`) fires `ErrorBudgetBurn` `severity: page` with the same `slo` / `long` / `short`
+  labels once the failures are there: routing, inhibition, texts and experiments' `expect` are unchanged, the page
+  comes at most one evaluation later. Tickets are not held back. `minFailures: 1` renders exactly as before.
 - `platform-chaos-mesh` carries Argo CD's resources finalizer: turning `chaos-mesh` off for a cluster
   (`components.chaos-mesh.enabled: false`, top level or per cluster) deletes what it installed (daemon, controller,
   webhooks; the CRDs stay, inert: Argo CD does not track them). Application namespaces get
@@ -18,6 +33,10 @@ All notable changes; the format follows [Keep a Changelog](https://keepachangelo
   `chaos-mesh`; with it on (the default) the render differs only by the finalizer. Also released for 0.1.x as 0.1.6.
 
 ### Added
+- **Rule behaviour tests** (`scripts/rule-tests.sh`, in `validate.sh` and CI): `platform/slo/rule-tests/webapp.yaml`
+  is rendered without a cluster and `promtool test rules` runs scenarios against the generated rules — given these
+  series, this alert fires at this minute and that one stays quiet (low traffic, freshness with the exporter alive
+  / gone / never there). Seconds instead of a fault experiment's hours; every rule problem fixed adds a scenario.
 - **Without Kubernetes**: `slo-platform render --standalone <app.yaml>… --out <dir> [--notify <file>]` renders
   declarations for a Prometheus that is not in a cluster (a machine, docker compose): plain Prometheus rule files
   (`rules/<app>-<env>.yaml`: what the slo chart and Pyrra's own `generate` make of the declaration — the rules a

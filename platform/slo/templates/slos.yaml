@@ -8,15 +8,32 @@ environment, and the namespace becomes a label of the recording rules and alerts
                 (every pod of a service down once paged nobody). Also renders the Probe. Optional: url (a full URL
                 instead of service/port/path: something outside the cluster) and prober (another blackbox exporter,
                 host:port: probing from another machine, as users outside the cluster see it).
-  age:          scheduled jobs. metric = unix time of the last good run; good = every evaluation (30s) at which it is
+  age:          scheduled jobs. metric = unix time of the last good run; good = every evaluation at which it is
                 at most `max` old (share of time a fresh result exists). Renders the 0/1 recording rule
-                slo:age_within_max:bool{namespace, slo_age} that Pyrra counts (bool_gauge). A metric that never
-                appeared (a job that never succeeded) is "SLI absent", a ticket.
+                slo:age_within_max:bool{namespace, slo_age} that Pyrra counts (bool_gauge). The rule reads the last
+                value seen within max + 1 day (last_over_time): when the metric disappears — the exporter, or the
+                whole machine with the job on it — the age keeps growing and the budget burns, as it does when the
+                job fails while its exporter still answers. After max + 1 day without the metric the rule has no
+                result and "SLI absent" takes over. A metric that never appeared (a job that never succeeded) is
+                "SLI absent" from the start, a ticket. `absent: unknown` keeps the rule without the look-back,
+                for a gauge that is unset on purpose while its value cannot be known: no result, no burn, and
+                "SLI absent" after a few minutes.
   bool:         a 0/1 gauge made elsewhere (1 = good), e.g. platform/cnpg's cnpg:wal_archive_keeps_up:bool.
   ratio:        bad = errors.metric{namespace, errors.matchers}  among  total.metric{namespace, total.matchers}: two
                 counters, e.g. orders not processed in time among orders created (asynchronous pipelines). Both
                 must exist (export them at 0): an absent error counter is "SLI absent", not zero errors.
-Optional per slo: environments (only these), severities (merged over .Values.severities), runbook (anchor).
+Optional per slo: environments (only these), severities (merged over .Values.severities), runbook (anchor),
+minFailures (availability, latency, ratio; default .Values.minFailures).
+
+minFailures: a burn-rate alert compares ratios, and with a handful of requests one failure is a large ratio (1 of 4
+requests in an hour is 25 times the budget of a 99% objective): it paged. With minFailures N > 1, a burn alert of
+severity page only fires once at least N events failed within its long window (1h, 6h, … of a 28d objective). Pyrra
+has no such condition, so the page is made in two steps: Pyrra's alert for that tier gets the severity
+page-candidate-<tier> (notified to nobody), and the PrometheusRule <id>-page below fires ErrorBudgetBurn with severity
+page (same slo / long / short labels, so routing, inhibition and texts are unchanged) while the candidate fires and
+the failures are there. Tickets are not held back: a single failure that is a real share of a small budget still
+becomes a slow-burn ticket. The long windows are Pyrra's (slo/rules.go Windows: the objective's window / 672, 112, 28
+and 7, rounded to the minute); scripts/test_standalone.py holds them against the rules Pyrra generates.
 */}}
 {{- range .Values.slos }}
 {{- $slo := . }}
@@ -31,6 +48,20 @@ Optional per slo: environments (only these), severities (merged over .Values.sev
 {{- if eq $kind "probe" }}{{ $sel = printf "%s, slo_probe=%q" $sel $id }}{{ end }}
 {{- $severities := merge (deepCopy (.severities | default dict)) $.Values.severities }}
 {{- $anchor := .runbook | default (ternary "latency" "error-budget-burn" (eq $kind "latency")) }}
+{{- $summary := printf "%s %s: %s SLO %v%% is burning its error budget" $.Values.app $.Values.env .name .objective }}
+{{- $minFailures := 1 }}
+{{- if has $kind (list "availability" "latency" "ratio") }}
+{{- $minFailures = int (ternary .minFailures $.Values.minFailures (hasKey . "minFailures")) }}
+{{- end }}
+{{- $gated := list }}
+{{- if gt $minFailures 1 }}
+{{- range $tier := list "fastBurn" "mediumBurn" "slowBurn" "longTermBurn" }}
+{{- if eq (get $severities $tier) "page" }}
+{{- $gated = append $gated $tier }}
+{{- $_ := set $severities $tier (printf "page-candidate-%s" ($tier | trimSuffix "Burn" | lower)) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- if eq $kind "probe" }}
 ---
 apiVersion: monitoring.coreos.com/v1
@@ -62,9 +93,18 @@ spec:
   groups:
     - name: {{ $.Release.Namespace }}.{{ $id }}.sli
       rules:
+{{- $absent := $sli.absent | default "stale" }}
+{{- if not (has $absent (list "stale" "unknown")) }}{{ fail (printf "slo %s: age.absent must be stale or unknown" .name) }}{{ end }}
+        {{- if eq $absent "unknown" }}
         # 1 while the last good run is at most {{ $sli.max }} old, else 0; nothing while the metric is absent
         - record: slo:age_within_max:bool
           expr: {{ printf "time() - max by (namespace) (%s{%s}) <= bool %d" $sli.metric $sel $seconds | quote }}
+        {{- else }}
+        # 1 while the last good run is at most {{ $sli.max }} old, else 0. The last value seen within max + 1 day
+        # counts: a metric that disappears (its machine is gone) grows old like one that stops moving
+        - record: slo:age_within_max:bool
+          expr: {{ printf "time() - max by (namespace) (last_over_time(%s{%s}[%ds])) <= bool %d" $sli.metric $sel (add $seconds 86400) $seconds | quote }}
+        {{- end }}
           labels: { slo_age: {{ $id | quote }} }
 {{- end }}
 ---
@@ -78,7 +118,7 @@ metadata:
     pyrra.dev/env: {{ $.Values.env | quote }}
   annotations:
     pyrra.dev/runbook: {{ printf "%s#%s" $.Values.runbook $anchor | quote }}
-    pyrra.dev/summary: {{ printf "%s %s: %s SLO %v%% is burning its error budget" $.Values.app $.Values.env .name .objective | quote }}
+    pyrra.dev/summary: {{ $summary | quote }}
 spec:
   description: {{ .description | default (printf "%s %s" $.Values.app .name) | quote }}
   target: {{ .objective | toString | quote }}
@@ -109,5 +149,42 @@ spec:
     {{- end }}
   alerting:
     severities: {{ toJson $severities }}
+{{- if $gated }}
+{{- $w := toString (.window | default "28d") }}
+{{- $wn := regexFind "^[0-9]+" $w }}
+{{- $wu := trimPrefix $wn $w }}
+{{- $units := dict "s" 1 "m" 60 "h" 3600 "d" 86400 "w" 604800 }}
+{{- if not (and $wn (hasKey $units $wu)) }}{{ fail (printf "slo %s: window must look like 28d / 4w / 7d" .name) }}{{ end }}
+{{- $window := mul (atoi $wn) (get $units $wu) }}
+{{- $ns := printf "namespace=%q" $.Release.Namespace }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $id }}-page
+  namespace: {{ $.Release.Namespace }}
+spec:
+  groups:
+    - name: {{ $.Release.Namespace }}.{{ $id }}.page
+      rules:
+        {{- range $tier := $gated }}
+        {{- $long := mul (div (add (div $window (get (dict "fastBurn" 672 "mediumBurn" 112 "slowBurn" 28 "longTermBurn" 7) $tier)) 30) 60) 60 }}
+        {{- $failures := "" }}
+        {{- if eq $kind "availability" }}
+        {{- $failures = printf "sum(increase(%s{%s, %s}[%ds]))" $sli.metric $sel $sli.errors $long }}
+        {{- else if eq $kind "ratio" }}
+        {{- $failures = printf "sum(increase(%s{%s}[%ds]))" $sli.errors.metric (join ", " (compact (list $ns $sli.errors.matchers))) $long }}
+        {{- else }}
+        {{- $failures = printf "sum(increase(%s_count{%s}[%ds])) - sum(increase(%s_bucket{%s, le=%q}[%ds]))" $sli.metric $sel $long $sli.metric $sel (toString $sli.threshold) $long }}
+        {{- end }}
+        # Pyrra's {{ $tier }} alert, once at least {{ $minFailures }} events failed within its long window
+        - alert: ErrorBudgetBurn
+          expr: {{ printf "max by (namespace, slo, long, short, exhaustion) (ALERTS{alertname=\"ErrorBudgetBurn\", alertstate=\"firing\", %s, slo=%q, severity=%q}) and on() ((%s) >= %d)" $ns $id (get $severities $tier) $failures $minFailures | quote }}
+          labels: { severity: page, namespace: {{ $.Release.Namespace | quote }}, slo: {{ $id | quote }} }
+          annotations:
+            summary: {{ $summary | quote }}
+            runbook: {{ printf "%s#%s" $.Values.runbook $anchor | quote }}
+        {{- end }}
+{{- end }}
 {{- end }}
 {{- end }}

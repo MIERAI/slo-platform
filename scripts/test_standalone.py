@@ -4,6 +4,7 @@ end to end. scripts/validate.sh checks the same rendering with promtool and amto
 import importlib.machinery
 import importlib.util
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -108,12 +109,37 @@ class Render(unittest.TestCase):
         self.assertEqual({r["labels"]["slo"] for r in burn}, {"website-availability", "website-latency",
                                                                "website-reachable", "website-backup-fresh"})
         self.assertEqual({r["labels"]["namespace"] for r in burn}, {"website-prod"})
-        self.assertEqual({r["labels"]["severity"] for r in burn}, {"page", "ticket"})
+        self.assertEqual({r["labels"]["severity"] for r in burn},
+                         {"page", "ticket", "page-candidate-fast", "page-candidate-medium"})
         alerts = {r["alert"] for r in rules if "alert" in r}
         self.assertEqual(alerts, {"ErrorBudgetBurn", "SLOMetricAbsent", "ExternalTargetDown", "DiskAlmostFull"})
         self.assertIn("slo:age_within_max:bool", {r.get("record") for r in rules})
         names = [g["name"] for g in doc["groups"]]
         self.assertEqual(len(names), len(set(names)), "group names are unique within a rule file")
+
+    def test_page_condition_uses_pyrras_long_windows(self):
+        """minFailures: the chart computes each page tier's long window itself (it cannot read Pyrra's). Held against
+        the rules Pyrra generates, for several objective windows."""
+        def seconds(d):   # Prometheus duration, e.g. 1h4m
+            return sum(int(n) * {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}[u]
+                       for n, u in re.findall(r"(\d+)([smhdw])", d))
+        for window in ("28d", "4w", "7d", "30d", "2w", "1d"):
+            with self.subTest(window=window), tempfile.TemporaryDirectory() as tmp:
+                app = {"name": "w", "environments": [{"name": "prod"}], "slos": [
+                    {"name": "a", "objective": 99, "window": window, "severities": {"slowBurn": "page", "longTermBurn": "page"},
+                     "availability": {"metric": "http_requests_total", "errors": 'code=~"5.."'}}]}
+                objects = standalone.chart_objects(app, "prod", tmp)
+                rules = [r for g in standalone.rule_groups(objects, tmp, standalone.pyrra_runner()) for r in g["rules"]]
+                candidates = {r["labels"]["severity"]: r["labels"]["long"] for r in rules
+                              if r.get("alert") == "ErrorBudgetBurn" and r["labels"]["severity"].startswith("page-candidate-")}
+                pages = [r for r in rules if r.get("alert") == "ErrorBudgetBurn" and r["labels"]["severity"] == "page"]
+                self.assertEqual(sorted(candidates), ["page-candidate-fast", "page-candidate-longterm",
+                                                      "page-candidate-medium", "page-candidate-slow"])
+                self.assertEqual(len(pages), 4)
+                for r in pages:
+                    tier = re.search(r'severity="(page-candidate-\w+)"', r["expr"]).group(1)
+                    self.assertEqual(int(re.search(r"\[(\d+)s\]", r["expr"]).group(1)), seconds(candidates[tier]),
+                                     f"{window} {tier}: Pyrra's long window is {candidates[tier]}")
 
     def test_scrape(self):
         jobs = {j["job_name"]: j for j in load(os.path.join(self.out, "scrape", "website-prod.yaml"))["scrape_configs"]}

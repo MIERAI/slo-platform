@@ -1,0 +1,24 @@
+# The declaration behind the rule behaviour tests (scripts/rule-tests.sh): rendered without a cluster
+# (`slo-platform render --standalone`), then the *.test.yaml scenarios of this directory run against the generated
+# rule file with `promtool test rules`. Every rule problem fixed adds a scenario here.
+name: webapp
+environments:
+  - { name: prod }
+slos:
+  - name: availability
+    objective: 99
+    availability: { metric: http_requests_total, errors: 'code=~"5.."' }
+  - name: latency
+    objective: 99
+    latency: { metric: http_request_duration_seconds, threshold: "0.25" }
+  - name: client-errors            # both sides are the same counter, told apart by a label
+    objective: 99
+    ratio:
+      errors: { metric: client_events_total, matchers: 'kind="error"' }
+      total: { metric: client_events_total, matchers: 'kind="session"' }
+  - name: backup-fresh
+    objective: 99
+    age: { metric: backup_last_success_timestamp_seconds, max: 2h }
+  - name: watermark                # unset on purpose while it cannot be known
+    objective: 99
+    age: { metric: processed_through_timestamp_seconds, max: 2h, absent: unknown }

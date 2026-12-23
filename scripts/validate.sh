@@ -18,6 +18,8 @@
 #   - every SLO of the examples is named by an experiment's expect.fire (scripts/generate-experiments.py --check)
 #   - the standalone example (examples/standalone, docs/standalone.md) rendered without a cluster: promtool accepts
 #     the Prometheus configuration with the generated rules and scrape configuration, amtool Alertmanager's
+#   - the generated rules behave as the scenarios of platform/slo/rule-tests say (scripts/rule-tests.sh: promtool
+#     test rules — which alert fires when, which stays quiet)
 # Then scripts/test.sh (unit tests), when present. Portable: macOS bash 3 and Linux.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -188,6 +190,10 @@ echo "  promtool: valid configuration, $(sed -n 's/.*SUCCESS: \([0-9]* rules\) f
 $AMTOOL check-config "$tmp/standalone/generated/alertmanager/alertmanager.yml" > "$tmp/amtool.log" 2>&1 \
   || { sed 's/^/    /' "$tmp/amtool.log"; echo "✗ amtool check-config (standalone)"; exit 1; }
 echo "  amtool: valid configuration, $(sed -n 's/^ - \([0-9]* receivers\)$/\1/p' "$tmp/amtool.log")"
+
+echo "• rule behaviour (platform/slo/rule-tests, promtool test rules)"
+scripts/rule-tests.sh | sed 's/^/  /'
+[ "${PIPESTATUS[0]}" -eq 0 ] || { echo "✗ the generated rules do not behave as the scenarios say (see above)"; exit 1; }
 
 echo "• experiment exporter"
 "$PY" -I -m py_compile platform/experiments/exporter.py

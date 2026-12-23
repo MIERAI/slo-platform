@@ -311,6 +311,24 @@ class Check(Tmp):
         self.edit(self.sf, lambda d: d.update(targets=[{"name": "m", "port": 1}, {"name": "m", "port": 2}]))
         self.assertProblem("targets: m twice")
 
+    def test_slo_min_failures_and_age_absent(self):
+        def slo(d, kind, **fields):
+            s = next(s for s in d["slos"] if kind in s)
+            s.update({k: v for k, v in fields.items() if k != "sli"})
+            s[kind].update(fields.get("sli", {}))
+        self.edit(self.sf, lambda d: (slo(d, "availability", minFailures=5), slo(d, "ratio", minFailures=1),
+                                      slo(d, "age", sli={"absent": "stale"})))
+        self.assertEqual(self.check(self.d), [])
+        for v in (0, 1.5, "3", True):
+            with self.subTest(minFailures=v):
+                self.edit(self.sf, lambda d, v=v: slo(d, "availability", minFailures=v))
+                self.assertProblem("minFailures: a whole number >= 1")
+        self.edit(self.sf, lambda d: (slo(d, "availability", minFailures=2), slo(d, "probe", minFailures=2)))
+        self.assertProblem("minFailures: only for availability, latency and ratio")
+        self.edit(self.sf, lambda d: (next(s for s in d["slos"] if "probe" in s).pop("minFailures"),
+                                      slo(d, "age", sli={"absent": "zero"})))
+        self.assertProblem("age.absent: stale (default")
+
     def test_no_components(self):
         """components may be left out by an application that only observes (slos / targets / alerts)."""
         def only(d, **keep):

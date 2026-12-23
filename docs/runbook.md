@@ -83,6 +83,9 @@ asynchronous stopped making progress.
 1. The job or worker: `kubectl -n <ns> get cronjobs,jobs,pods` — the last Job's logs (`kubectl -n <ns> logs
    job/<name>`), a CronJob that is suspended or whose schedule never comes, a worker in crash loop.
 2. A run that succeeded but did not update the metric: the exporter / Pushgateway / the code that sets it.
+   **The metric is gone altogether** (`absent(<metric>{namespace="<ns>"})`): its last value keeps growing old, so
+   this alert also means "the exporter or the machine the job runs on is down" — look for `ExternalTargetDown` /
+   `up == 0` first. (An SLO with `absent: unknown` does not burn then; it raises `SLOMetricAbsent`.)
 3. After the fix, run it once now: `kubectl -n <ns> create job --from=cronjob/<name> manual-$(date +%s)`.
 
 ### ratio
