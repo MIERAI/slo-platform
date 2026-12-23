@@ -48,6 +48,10 @@ alerts: [ … ]                    # below: symptom alerts (events, not error bu
 traffic: { … }                   # below
 ```
 
+`components` (and `services`) may be left out by an application that deploys nothing and only observes — a machine,
+something outside the cluster: `slos`, `targets` and / or `alerts` alone still give it `<name>-slo-<env>`. Without a
+cluster at all: [standalone.md](standalone.md).
+
 Component names must be unique and must not end in `-slo` or `-traffic` together with the application's name
 (`shop-slo`, `shop-traffic` are taken).
 
@@ -77,14 +81,18 @@ that environment's namespace: recording rules and multi-window burn-rate alerts.
 
 Common fields: `name`, `objective` (percent), `description`, `window` (default `28d`), `runbook` (anchor in the
 platform runbook; default `error-budget-burn`, `latency` for latency SLOs), `severities` (merged over fast / medium
-burn = page, slow burn, long-term burn and absent SLI = ticket), `environments`. Exactly one SLI type:
+burn = page, slow burn, long-term burn and absent SLI = ticket), `environments`, `minFailures`
+([below](#low-traffic-minfailures)). Exactly one SLI type. `check` (and `render --standalone`) refuses keys it does
+not know, here and inside the SLI, and values the chart cannot use — a `window` that is not one number and unit
+(`28d`, `4w`), a severity other than `page` / `ticket` / `info`, an `age.max` like `1h30m` — so a typo fails on the
+pull request instead of putting the SLO where it does not belong or stopping the application's SLOs in the cluster:
 
 | Type | Fields | good / valid |
 |---|---|---|
 | `availability` | `metric`, `matchers`, `errors` | not `metric{errors}` among `metric` (a counter) |
 | `latency` | `metric`, `matchers`, `threshold` | `metric_bucket{le=threshold}` among `metric_count` (a histogram) |
 | `probe` | `service`, `port`, `path` — or `url`; optional `prober`, `module`, `interval` | `probe_success == 1` among the probes (blackbox exporter every 15s, from outside the pods) |
-| `age` | `metric`, `matchers`, `max` (`90s`, `26h`, `7d`) | share of time the newest good result is at most `max` old |
+| `age` | `metric`, `matchers`, `max` (`90s`, `26h`, `7d`); optional `absent` (`stale` / `unknown`) | share of time the newest good result is at most `max` old |
 | `ratio` | `errors: {metric, matchers}`, `total: {metric, matchers}` | not `errors` among `total` (two counters) |
 | `bool` | `metric`, `matchers` | a 0/1 gauge made elsewhere (1 = good), e.g. `cnpg:wal_archive_keeps_up:bool` |
 
@@ -104,11 +112,46 @@ burn = page, slow burn, long-term burn and absent SLI = ticket), `environments`.
   exactly: `threshold: "0.25"` needs a bucket `le="0.25"`. Count every request, also failed ones.
 - **`age`**: a gauge holding the Unix time (seconds) of the last good run or the processing watermark, e.g.
   `last_success_timestamp_seconds`. A metric that never appeared (a job that never succeeded) is "SLI absent": a ticket.
+  **A metric that disappears keeps growing old** (`absent: stale`, the default): the rule reads the last value seen
+  within `max` + 1 day, so when the exporter — or the whole machine, and the job with it — is gone, the SLO burns and
+  pages once that value is older than `max`, exactly as when the job fails and its exporter still answers. After
+  `max` + 1 day without the metric the SLO has no data and "SLI absent" takes over (a ticket). Two consequences:
+  retire the SLO together with the job (a metric removed on purpose burns too), and set `absent: unknown` for a gauge
+  that is *unset on purpose* while its value cannot be known (then: no data, no burn, "SLI absent" after a few
+  minutes — the behaviour before this option existed).
 - **`ratio`**: both counters exist from the start (export them at 0): an absent error counter is "SLI absent", not
-  zero errors.
+  zero errors — a ticket after about 10 minutes, whether the two are different counters or one counter told apart by
+  `matchers`.
 - **`probe`**: the URL answers 2xx within 5s (`http_2xx`). `service` / `port` / `path` resolve to
   `http://<service>.<namespace>.svc:<port><path>`; `url` probes anything else, and `prober: host:port` uses another
   blackbox exporter (probing from another machine, as users outside the cluster see it).
+
+### Low traffic: minFailures
+
+A burn-rate alert compares ratios. With a handful of requests one failure is a large ratio — 1 failed request of 4 in
+an hour is 25 times the budget rate of a 99% objective — and a single failure paged. So for `availability`, `latency`
+and `ratio` SLOs **a burn alert of severity `page` needs at least `minFailures` failed events within its long window**
+(1h for fast burn, 6h for medium burn, of a 28d objective). Default **2**: a single failure never pages, however
+little traffic there is; the second one within the window does.
+
+```yaml
+slos:
+  - name: availability
+    objective: 99
+    minFailures: 5               # optional; default 2; 1 = no condition (Pyrra's alerts as they are)
+    availability: { metric: http_requests_total, errors: 'code=~"5.."' }
+```
+
+- **Tickets are not held back.** One failure that really is a large share of a small budget still becomes a
+  slow-burn ticket when the ratio says so: below the threshold a page degrades to a ticket, it does not vanish.
+- With ordinary traffic nothing changes: a burn that pages has far more than two failures. Raise `minFailures` for a
+  service where a few failures in an hour are noise (retried batch calls); keep it low where every failure is a user.
+- Not for `probe`, `age` and `bool`: their events are evaluations (one every 15–30s), there is no low traffic.
+- How it is made: Pyrra's alert of a page tier gets the severity `page-candidate-fast` / `-medium` (visible in
+  Prometheus, notified to nobody), and a second rule fires `ErrorBudgetBurn` with `severity: page` and the same `slo`
+  / `long` / `short` labels while the candidate fires and the failures are there — at most one evaluation later.
+  Counted with `increase()`: an error series that first appears already above 0 does not count its first value
+  (export the counters at 0, as the SLIs assume anyway).
 
 ## targets
 

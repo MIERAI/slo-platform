@@ -164,7 +164,8 @@ uses.
 | SLI type | Fault | Prediction |
 |---|---|---|
 | probe | every pod behind the probed Service fails (PodChaos) | the probe SLO pages (fast burn, `long: 1h`) within `14 × budget × 60 min + 2m (for) + 4m`, at least 8 min (99.5%: 11 min) |
-| availability, latency, age, ratio, bool | every pod that exports the SLI fails | `SLOMetricAbsent` within its `for` + 8 min (Pyrra: 6m → 14 min; latency 10m → 18 min); the SLO itself does not page |
+| availability, latency, ratio, bool, age with `absent: unknown` | every pod that exports the SLI fails | `SLOMetricAbsent` within its `for` + 8 min (Pyrra: 6m → 14 min; latency 10m → 18 min); the SLO itself does not page |
+| age (default, `absent: stale`) | — none generated | the last value of the gauge keeps counting when its pods are gone: the SLO burns once that value is older than `max`. How to stop the job is the application's: write it by hand (storefront-worker-down) |
 
 Other SLOs of the application are `may_fire` (an outage burns several); everything else that pages fails the run, as
 always — other applications' SLOs need no `quiet` entry (an explicit one would also catch a page that another

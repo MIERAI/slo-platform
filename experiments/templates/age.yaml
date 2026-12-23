@@ -1,4 +1,6 @@
-# age: every pod that exports the timestamp gauge fails → SLOMetricAbsent (ticket), not a burn.
+# age with `absent: unknown`: every pod that exports the timestamp gauge fails → SLOMetricAbsent (ticket), not a burn.
+# (With the default, `absent: stale`, the gauge's last value keeps counting and the SLO burns once it is older than
+# max: no experiment is generated, the timing is the job's.)
 # "The job stops succeeding" is application-specific (suspend a CronJob, break its dependency): the generator cannot
 # know how, and a wrong guess would be a wrong prediction. The pods that export the gauge are known (the SLO's
 # matchers, the manifests' pod labels): with them gone the gauge vanishes, the 0/1 freshness rule has no input, and

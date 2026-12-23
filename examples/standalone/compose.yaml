@@ -1,0 +1,31 @@
+# The monitoring next to a compose application (docs/standalone.md). Generate ./generated first:
+#   slo-platform render --standalone website.yaml --notify notify.yaml --out generated
+# After changing website.yaml or notify.yaml: render again, then `docker compose kill -s HUP prometheus alertmanager`.
+services:
+  web:                               # your site: /metrics on 8080 with http_requests_total{code} and the
+    image: your-registry/website:1.0   # http_request_duration_seconds histogram (a bucket le="0.25")
+  prometheus:
+    image: quay.io/prometheus/prometheus:v3.17.0
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./generated:/etc/prometheus/generated:ro
+      - prometheus:/prometheus
+    ports: ["127.0.0.1:9090:9090"]
+  alertmanager:
+    image: quay.io/prometheus/alertmanager:v0.34.2
+    command: ["--config.file=/etc/alertmanager/generated/alertmanager.yml", "--storage.path=/alertmanager"]
+    volumes:
+      - ./generated/alertmanager:/etc/alertmanager/generated:ro
+      - ./secrets:/etc/alertmanager/secrets:ro     # one file per key, e.g. secrets/slackWebhookUrl
+      - alertmanager:/alertmanager
+  blackbox-exporter:                 # the prober of probe SLOs; put it on another machine to see what users see
+    image: quay.io/prometheus/blackbox-exporter:v0.30.0
+  node-exporter:                     # the machine; *.prom files in ./textfile become metrics (the backup's time)
+    image: quay.io/prometheus/node-exporter:v1.13.1
+    command: ["--path.rootfs=/host", "--collector.textfile.directory=/textfile"]
+    volumes:
+      - /:/host:ro,rslave
+      - ./textfile:/textfile:ro
+volumes:
+  prometheus: {}
+  alertmanager: {}

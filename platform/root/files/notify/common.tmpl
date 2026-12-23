@@ -5,17 +5,25 @@ below (slo.l.*). Alerts are grouped by alertname and namespace, routed per sever
 {{- if eq .CommonLabels.severity "page" }}{{ template "slo.l.page" }}{{ else if eq .CommonLabels.severity "ticket" }}{{ template "slo.l.ticket" }}{{ else }}{{ .CommonLabels.severity }}{{ end -}}
 {{- end -}}
 
-{{- /* [PAGE] storefront-prod: storefront-api-availability — always starts with "[...] " (ntfy relies on that) */ -}}
+{{- /* [PAGE] storefront-prod: storefront-api-availability — always starts with "[...] " (ntfy relies on that).
+SLOMetricAbsent says so: Pyrra gives it the SLO's summary ("… is burning its error budget") and runbook anchor, and
+an SLO without data is the opposite of one that burns — the texts replace both (slo.l.absent, #slometricabsent). */ -}}
 {{- define "slo.title" -}}
-[{{ template "slo.severity" . }}{{ if eq .Status "resolved" }} {{ template "slo.l.resolved" }}{{ end }}] {{ .CommonLabels.namespace }}: {{ if .CommonLabels.slo }}{{ .CommonLabels.slo }}{{ else }}{{ .CommonLabels.alertname }}{{ end }}
+[{{ template "slo.severity" . }}{{ if eq .Status "resolved" }} {{ template "slo.l.resolved" }}{{ end }}] {{ .CommonLabels.namespace }}: {{ if .CommonLabels.slo }}{{ .CommonLabels.slo }}{{ else }}{{ .CommonLabels.alertname }}{{ end }}{{ if eq .CommonLabels.alertname "SLOMetricAbsent" }} ({{ template "slo.l.absent" }}){{ end }}
 {{- end -}}
 
 {{- define "slo.alert" }}
 - {{ if .Labels.slo }}{{ .Labels.slo }}{{ else }}{{ .Labels.alertname }}{{ end }}{{ if .Labels.long }} ({{ template "slo.l.window" }} {{ .Labels.long }}){{ end }}
+{{- if eq .Labels.alertname "SLOMetricAbsent" }}
+  {{ template "slo.l.nodata" }}
+{{- with or .Annotations.runbook .Annotations.runbook_url }}
+  {{ template "slo.l.runbook" }}: {{ reReplaceAll "#.*$" "#slometricabsent" . }}{{ end }}
+{{- else }}
 {{- with or .Annotations.summary .Annotations.description }}
   {{ . }}{{ end }}
 {{- with or .Annotations.runbook .Annotations.runbook_url }}
   {{ template "slo.l.runbook" }}: {{ . }}{{ end }}
+{{- end }}
 {{- end -}}
 
 {{- /* the body, plain text: namespace, then the firing and the resolved alerts with summary and runbook */ -}}
@@ -32,10 +40,16 @@ below (slo.l.*). Alerts are grouped by alertname and namespace, routed per sever
 {{- /* the same as HTML (Telegram, e-mail): values escaped */ -}}
 {{- define "slo.alert.html" }}
 • {{ if .Labels.slo }}{{ .Labels.slo | html }}{{ else }}{{ .Labels.alertname | html }}{{ end }}{{ if .Labels.long }} ({{ template "slo.l.window" }} {{ .Labels.long | html }}){{ end }}
+{{- if eq .Labels.alertname "SLOMetricAbsent" }}
+  {{ template "slo.l.nodata" }}
+{{- with or .Annotations.runbook .Annotations.runbook_url }}
+  <a href="{{ reReplaceAll "#.*$" "#slometricabsent" . | html }}">{{ template "slo.l.runbook" }}</a>{{ end }}
+{{- else }}
 {{- with or .Annotations.summary .Annotations.description }}
   {{ . | html }}{{ end }}
 {{- with or .Annotations.runbook .Annotations.runbook_url }}
   <a href="{{ . | html }}">{{ template "slo.l.runbook" }}</a>{{ end }}
+{{- end }}
 {{- end -}}
 
 {{- define "slo.text.html" -}}

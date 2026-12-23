@@ -83,6 +83,9 @@ asynchronous stopped making progress.
 1. The job or worker: `kubectl -n <ns> get cronjobs,jobs,pods` — the last Job's logs (`kubectl -n <ns> logs
    job/<name>`), a CronJob that is suspended or whose schedule never comes, a worker in crash loop.
 2. A run that succeeded but did not update the metric: the exporter / Pushgateway / the code that sets it.
+   **The metric is gone altogether** (`absent(<metric>{namespace="<ns>"})`): its last value keeps growing old, so
+   this alert also means "the exporter or the machine the job runs on is down" — look for `ExternalTargetDown` /
+   `up == 0` first. (An SLO with `absent: unknown` does not burn then; it raises `SLOMetricAbsent`.)
 3. After the fix, run it once now: `kubectl -n <ns> create job --from=cronjob/<name> manual-$(date +%s)`.
 
 ### ratio
@@ -104,8 +107,10 @@ gauge returns to 1.
 
 ## SLOMetricAbsent
 
-Ticket: the SLI's metric has no data at all, so the SLO is blind — it cannot burn, whatever happens. Its `runbook`
-link is the SLO's own section above.
+Ticket: the SLI's metric has no data at all, so the SLO is blind — it cannot burn, whatever happens. The
+notification says so ("metric absent" in the title, "No data …" instead of the SLO's burn summary) and links this
+section. (Pyrra gives the alert the SLO's own summary and runbook anchor; a receiver that reads the raw alert — a
+`webhook` — still sees those: go by the alert name.)
 
 First decide **which side is wrong: the SLO's definition or the application's export.** Take the SLI's selector from
 the alert's SLO in `app.yaml` (`metric{namespace="<ns>", <matchers>}`; a latency SLI: `<metric>_count`) and drop one
@@ -128,7 +133,9 @@ series (a caller's own routes) and conclude a rename that did not happen.
   the instrumentation is broken (a handler outside the middleware, a second registry). The application's side.
 - `age`: the job has never succeeded since the metric appeared — see [age](#age-freshness).
 - `ratio`: an error counter that only appears at the first error is "absent", not zero: export both counters at 0
-  from the start.
+  from the start. Either side raises this alert, also when errors and total are the same counter told apart by a
+  label (`kind="error"` among `kind="session"`): check the `errors` selector first — a misspelt label there would
+  otherwise read as "no errors" for ever.
 
 ## ExternalTargetDown
 

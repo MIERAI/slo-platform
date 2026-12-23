@@ -1,6 +1,7 @@
 # Every application of the instance (<apps>/<app>/app.yaml in the instance repository, <apps> = platform.yaml
 # instance.apps, default apps; reference: docs/app-yaml.md):
 # one Argo CD Application per component × environment, named <component>-<env>, deployed into the namespace <name>-<env>.
+# components may be left out by an application that only observes (slos / targets / alerts and nothing to deploy).
 #   component kustomize: <dir>  → instance repo, path <apps>/<app>/<dir>/<env>
 #   component helm: <dir>       → instance repo, chart <apps>/<app>/<dir>/chart, values <apps>/<app>/<dir>/values-<env>.yaml
 #   slos, targets, alerts       → component <name>-slo: product repo, chart platform/slo, values {app, env, slos,
@@ -38,7 +39,7 @@ spec:
                 # prefixed keys: the app, the component and the environment all have a name
                 - list:
                     elementsYaml: |
-                      {{- range .components }}
+                      {{- range (dig "components" list .) }}
                       - component: {{ toJson . }}
                       {{- end }}
                       {{- if or (hasKey . "slos") (hasKey . "targets") (hasKey . "alerts") }}

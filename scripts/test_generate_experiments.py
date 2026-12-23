@@ -144,6 +144,20 @@ class Generate(unittest.TestCase):
         rc, out = quiet(g.main, ["--apps", self.apps, "--check"])
         self.assertEqual(rc, 0, out)
 
+    def test_age_only_when_absent_is_unknown(self):
+        """The generated age experiment predicts "the gauge is gone: SLI absent, no burn" — true only with
+        absent: unknown. With the default the last value keeps counting and the SLO burns: nothing is generated."""
+        f = os.path.join(self.apps, "storefront", "app.yaml")
+        d = yaml.safe_load(read(f))
+        age = next(s for s in d["slos"] if "age" in s)
+        self.assertEqual(age["age"].pop("absent"), "unknown")
+        with open(f, "w") as fh:
+            yaml.safe_dump(d, fh)
+        rc, out = self.gen()
+        self.assertEqual(len(self.generated()), 10, out)
+        self.assertNotIn(f"storefront/experiments/generated/storefront-{age['name']}-dev.yaml", self.generated())
+        self.assertIn("age.absent: stale", out)
+
     def test_never_overwrites_without_force_never_hand_written(self):
         self.gen()
         f = os.path.join(self.apps, "sample-app/experiments/generated/sample-app-hello-probe-dev.yaml")

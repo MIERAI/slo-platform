@@ -1,0 +1,66 @@
+# Low traffic: one failed request must not page; failures that keep coming must.
+rule_files: [generated/rules/webapp-prod.yaml]
+evaluation_interval: 1m
+tests:
+  - name: one request every 15 minutes, a single error in the 60th minute, pages nobody
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{namespace="webapp-prod", code="200"}'
+        values: '0x14 1x14 2x14 3x14 3x200'
+      - series: 'http_requests_total{namespace="webapp-prod", code="500"}'
+        values: '0x59 1x200'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="ErrorBudgetBurn", alertstate="firing", severity="page", slo="webapp-availability"})
+        eval_time: 62m       # the 1h / 5m windows
+        exp_samples: []
+      - expr: count(ALERTS{alertname="ErrorBudgetBurn", alertstate="firing", severity="page", slo="webapp-availability"})
+        eval_time: 80m       # the 6h / 30m windows
+        exp_samples: []
+      - expr: count(ALERTS{alertname="ErrorBudgetBurn", alertstate="firing", severity="page", slo="webapp-availability"})
+        eval_time: 100m
+        exp_samples: []
+
+  - name: one request every 15 minutes, every one fails from the 60th minute, pages after the second failure
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{namespace="webapp-prod", code="200"}'
+        values: '0x14 1x14 2x14 3x14 4x200'
+      - series: 'http_requests_total{namespace="webapp-prod", code="500"}'
+        values: '0x74 1x14 2x14 3x14 4x200'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="ErrorBudgetBurn", alertstate="firing", severity="page", slo="webapp-availability"})
+        eval_time: 80m
+        exp_samples: []
+      - expr: count by (long) (ALERTS{alertname="ErrorBudgetBurn", alertstate="firing", severity="page", slo="webapp-availability"})
+        eval_time: 93m       # failures at minutes 75 and 89
+        exp_samples:
+          - { labels: '{long="1h"}', value: 1 }
+          - { labels: '{long="6h"}', value: 1 }
+
+  - name: ordinary traffic, every request fails from the 60th minute, pages within a quarter of an hour as before
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{namespace="webapp-prod", code="200"}'
+        values: '0+100x60 6000x60'
+      - series: 'http_requests_total{namespace="webapp-prod", code="500"}'
+        values: '0x60 0+100x60'
+    promql_expr_test:
+      - expr: count by (long) (ALERTS{alertname="ErrorBudgetBurn", alertstate="firing", severity="page", slo="webapp-availability"})
+        eval_time: 75m
+        exp_samples:
+          - { labels: '{long="1h"}', value: 1 }
+
+  - name: a latency SLO at low traffic, a single slow request pages nobody
+    interval: 1m
+    input_series:
+      - series: 'http_request_duration_seconds_count{namespace="webapp-prod"}'
+        values: '0x14 1x14 2x14 3x14 4x200'
+      - series: 'http_request_duration_seconds_bucket{namespace="webapp-prod", le="0.25"}'
+        values: '0x14 1x14 2x14 3x14 3x200'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="ErrorBudgetBurn", alertstate="firing", severity="page", slo="webapp-latency"})
+        eval_time: 62m
+        exp_samples: []
+      - expr: count(ALERTS{alertname="ErrorBudgetBurn", alertstate="firing", severity="page", slo="webapp-latency"})
+        eval_time: 80m
+        exp_samples: []
