@@ -74,7 +74,7 @@ for kv in telegramBotToken=TESTTOKEN slackWebhookUrl=http://catcher:8080/slack d
 done
 cat > "$tmp/catcher.py" <<'PY'
 import json
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 class H(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
@@ -87,7 +87,11 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(out)
     def log_message(self, *a):
         pass
-HTTPServer(("", 8080), H).serve_forever()
+# Alertmanager notifies all receivers at once: one thread per connection and a long accept queue. With the plain
+# HTTPServer (one request at a time, queue of 5) a ping can wait past its 10s deadline, a flaky "Notify for alerts failed".
+class Server(ThreadingHTTPServer):
+    request_queue_size = 128
+Server(("", 8080), H).serve_forever()
 PY
 chmod -R a+rX "$tmp"; chmod a+rwx "$tmp/out"
 
@@ -95,6 +99,13 @@ echo "• containers"
 docker network create "$NET" > /dev/null
 docker run -d --name nd-catcher --network "$NET" --network-alias catcher -v "$tmp/catcher.py:/catcher.py:ro" \
   -v "$tmp/out:/out" "$CATCHER_IMAGE" python -u /catcher.py > /dev/null
+# Alertmanager's first ping goes out as soon as it starts: the catcher has to be listening by then
+listening=
+for _ in $(seq 30); do
+  docker exec nd-catcher python -c 'import socket; socket.create_connection(("127.0.0.1", 8080), 1)' 2> /dev/null && listening=1 && break
+  sleep 1
+done
+[[ $listening ]] || { docker logs nd-catcher; echo "✗ the catcher did not start"; exit 1; }
 docker run -d --name nd-ntfy --network "$NET" --network-alias ntfy -p 127.0.0.1::80 "$NTFY_IMAGE" serve \
   --cache-file /tmp/cache.db > /dev/null
 docker run -d --name nd-mailpit --network "$NET" --network-alias mailpit -p 127.0.0.1::8025 "$MAILPIT_IMAGE" \
