@@ -73,6 +73,14 @@ class Applications(unittest.TestCase):
         a = self.slo_apps(alerts=al)
         self.assertEqual(a[0]["values_object"], {"app": "shop", "env": "dev", "slos": [], "alerts": al})
 
+    def test_no_components(self):
+        """An application that only observes: nothing but the slo chart's Applications."""
+        d = {k: v for k, v in self.D.items() if k != "components"}
+        a = appdesc.applications({**d, "targets": [{"name": "machine", "port": 9311}]})
+        self.assertEqual([x["name"] for x in a], ["shop-slo-dev", "shop-slo-prod"])
+        self.assertEqual(appdesc.applications({**d, "components": [], "alerts": [{"name": "A", "expr": "up"}]})[0]["path"],
+                         "platform/slo")
+
 
 if __name__ == "__main__":
     unittest.main()

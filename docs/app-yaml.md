@@ -48,6 +48,10 @@ alerts: [ … ]                    # below: symptom alerts (events, not error bu
 traffic: { … }                   # below
 ```
 
+`components` (and `services`) may be left out by an application that deploys nothing and only observes — a machine,
+something outside the cluster: `slos`, `targets` and / or `alerts` alone still give it `<name>-slo-<env>`. Without a
+cluster at all: [standalone.md](standalone.md).
+
 Component names must be unique and must not end in `-slo` or `-traffic` together with the application's name
 (`shop-slo`, `shop-traffic` are taken).
 

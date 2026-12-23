@@ -75,8 +75,8 @@ def component_of(d, image):
         hits = [s for s in d.get("services", []) if s["image"] == image] or \
                [s for s in d.get("services", []) if s["image"].rsplit("/", 1)[-1] == image.rsplit("/", 1)[-1]]
         if len(hits) == 1:
-            return next(c for c in d["components"] if c["name"] == hits[0]["component"])
-    if len(d["components"]) == 1:
+            return next(c for c in d.get("components") or [] if c["name"] == hits[0]["component"])
+    if len(d.get("components") or []) == 1:
         return d["components"][0]
     if image:
         sys.exit(f"{d['dir']}/app.yaml: no service with image {image}")
@@ -102,7 +102,7 @@ def applications(d, root=".", product=None, day=None):
     checkout its path is relative to."""
     product = root if product is None else product
     out = []
-    for c in d["components"]:
+    for c in d.get("components") or []:   # none: an application that only observes (slos / targets / alerts)
         for e in d["environments"]:
             env = e["name"]
             if "helm" in c:

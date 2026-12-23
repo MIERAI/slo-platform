@@ -1,0 +1,35 @@
+# A website run with docker compose on one machine, watched by a Prometheus that is not in a cluster
+# (docs/standalone.md). The same format as a cluster's app.yaml (docs/app-yaml.md), without components: nothing is
+# deployed, only observed.
+#   slo-platform render --standalone examples/standalone/website.yaml --notify examples/standalone/notify.yaml \
+#     --out examples/standalone/generated
+name: website
+environments:
+  - { name: prod }                   # the series' namespace label: website-prod
+targets:                             # what Prometheus scrapes: compose service names (or host names, IPv4 addresses)
+  - { name: web, address: web, port: 8080 }                       # the site's own /metrics
+  - { name: host, address: node-exporter, port: 9100 }            # the machine; its textfile collector: the backup's time
+slos:
+  - name: availability
+    description: Requests answered without a server error.
+    objective: 99.5
+    availability: { metric: http_requests_total, matchers: 'job="web"', errors: 'code=~"5.."' }
+  - name: latency
+    description: Requests answered within 250ms.
+    objective: 99
+    latency: { metric: http_request_duration_seconds, matchers: 'job="web"', threshold: "0.25" }
+  - name: reachable
+    description: The public URL answers 2xx when called from outside (blackbox exporter, every 15s).
+    objective: 99.5
+    probe: { url: "https://www.example.com/" }
+  - name: backup-fresh
+    description: The newest good backup is at most 26 hours old.
+    objective: 99
+    age: { metric: backup_last_success_timestamp_seconds, max: 26h }
+alerts:                              # symptoms without an error budget
+  - name: DiskAlmostFull
+    expr: >-
+      node_filesystem_avail_bytes{namespace="$namespace", mountpoint="/"}
+      / node_filesystem_size_bytes{namespace="$namespace", mountpoint="/"} < 0.1
+    for: 15m
+    summary: "less than 10% of the disk is free"

@@ -1,0 +1,8 @@
+# Who is told (docs/configuration.md#notify: the same `notify` as a cluster's platform.yaml). Secrets never go in here:
+# Alertmanager reads each from a file named after its key (render prints the paths; compose.yaml mounts ./secrets).
+language: en                         # en, zh, ja: the language of the texts
+notify:
+  page:                              # someone now: fast / medium error-budget burn
+    - { type: ntfy, topic: website-pages-change-me }              # a push to a phone; the topic name is the secret
+  ticket:                            # next working day: slow burn, a metric that went missing, a target not scraped
+    - { type: slack, channel: "#website-tickets" }                # the webhook URL: secrets/slackWebhookUrl

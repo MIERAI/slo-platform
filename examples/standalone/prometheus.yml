@@ -1,0 +1,13 @@
+# The Prometheus of examples/standalone (docs/standalone.md): everything specific to the application is in the files
+# `slo-platform render --standalone` generates. Relative paths: relative to this file.
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+rule_files:
+  - generated/rules/*.yaml
+scrape_config_files:
+  - generated/scrape/*.yaml
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]

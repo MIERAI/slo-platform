@@ -18,6 +18,20 @@ All notable changes; the format follows [Keep a Changelog](https://keepachangelo
   `chaos-mesh`; with it on (the default) the render differs only by the finalizer. Also released for 0.1.x as 0.1.6.
 
 ### Added
+- **Without Kubernetes**: `slo-platform render --standalone <app.yaml>… --out <dir> [--notify <file>]` renders
+  declarations for a Prometheus that is not in a cluster (a machine, docker compose): plain Prometheus rule files
+  (`rules/<app>-<env>.yaml`: what the slo chart and Pyrra's own `generate` make of the declaration — the rules a
+  cluster gets), scrape configuration for the targets and the probes with the labels those rules select on
+  (`scrape/<app>-<env>.yaml`: `namespace=<app>-<env>`, `job` / `instance` = the target's name), and Alertmanager's
+  configuration with the texts (`alertmanager/`, from the root chart's `notify` template; secrets from files in
+  `--secrets-dir`; `Watchdog` for `notify.deadman`). In this mode `targets[].address` is required and may be a host
+  name, probes need `url`. New [docs/standalone.md](docs/standalone.md) and `examples/standalone` (a website under
+  docker compose); CI renders the example and checks it with promtool and amtool. Needs helm and Pyrra (a binary, or
+  docker / podman).
+- app.yaml `components` may be left out (or empty) when the application has `slos`, `targets` or `alerts`: an
+  application that deploys nothing and only observes something outside the cluster no longer needs an empty
+  component to pass `check` (the ApplicationSet and `scripts/render.py` accept it too). Everything else renders as
+  before.
 - app.yaml `targets`: metrics endpoints outside the cluster (a machine, a VM, a device), scraped into the
   application's namespaces like its own pods — series carry `namespace=<app>-<env>`, `job` and `instance` = the
   target's name (never its address), so SLOs, notifications and dashboards treat them like any other metric. Rendered

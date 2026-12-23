@@ -6,3 +6,4 @@ __pycache__/
 *.decrypted.*
 e2e-diagnostics/
 results/
+examples/standalone/generated/

@@ -311,6 +311,21 @@ class Check(Tmp):
         self.edit(self.sf, lambda d: d.update(targets=[{"name": "m", "port": 1}, {"name": "m", "port": 2}]))
         self.assertProblem("targets: m twice")
 
+    def test_no_components(self):
+        """components may be left out by an application that only observes (slos / targets / alerts)."""
+        def only(d, **keep):
+            for k in ("components", "services", "traffic", "slos", "ignoreDifferences"):
+                d.pop(k, None)
+            d.update(keep)
+        self.edit(self.sf, lambda d: only(d, targets=[{"name": "machine", "port": 9311}]))
+        self.assertEqual([p for p in self.check(self.d) if "storefront/app.yaml" in p], [])
+        self.edit(self.sf, lambda d: only(d, components=[], alerts=[{"name": "A", "expr": 'up{namespace="$namespace"}'}]))
+        self.assertEqual([p for p in self.check(self.d) if "storefront/app.yaml" in p], [])
+        self.edit(self.sf, lambda d: (only(d), d.pop("targets", None), d.pop("alerts", None)))
+        self.assertProblem("components: a non-empty list is required")
+        self.edit(self.sf, lambda d: d.update(components="shop", targets=[{"name": "machine", "port": 9311}]))
+        self.assertProblem("components: a non-empty list is required")
+
     def test_alerts_valid(self):
         self.edit(self.sf, lambda d: d.update(alerts=[
             {"name": "RunPaused", "expr": 'x{namespace="$namespace"} > 0', "severity": "page", "for": "2m",

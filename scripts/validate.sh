@@ -16,6 +16,8 @@
 #   - the optional admission policies: their own tests, then every application must pass them (what Kyverno checks
 #     at admission, but on the pull request)
 #   - every SLO of the examples is named by an experiment's expect.fire (scripts/generate-experiments.py --check)
+#   - the standalone example (examples/standalone, docs/standalone.md) rendered without a cluster: promtool accepts
+#     the Prometheus configuration with the generated rules and scrape configuration, amtool Alertmanager's
 # Then scripts/test.sh (unit tests), when present. Portable: macOS bash 3 and Linux.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,6 +26,7 @@ KY=${KYVERNO:-kyverno}
 K6=${K6:-k6}
 PY=${PYTHON:-python3}
 AMTOOL=${AMTOOL:-amtool}
+PROMTOOL=${PROMTOOL:-promtool}
 CRDS='https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 PINNED='platform/pyrra/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'   # from our pinned CRD (the catalog's is older)
 kc() { $KC -strict -summary -schema-location default -schema-location "$PINNED" -schema-location "$CRDS" "$@" -; }
@@ -171,6 +174,20 @@ fi
 echo "• experiment coverage: every SLO of the examples is named by an experiment (scripts/generate-experiments.py --check)"
 "$PY" -I scripts/generate-experiments.py --check --apps examples | sed 's/^/  /'
 [ "${PIPESTATUS[0]}" -eq 0 ] || { echo "✗ untested SLOs (see above)"; exit 1; }
+
+# Without a cluster (docs/standalone.md): the example renders to files Prometheus and Alertmanager accept as they are
+echo "• standalone rendering (examples/standalone, slo-platform render --standalone)"
+mkdir "$tmp/standalone"
+cp examples/standalone/prometheus.yml "$tmp/standalone/"
+"$PY" -I bin/slo-platform render --standalone examples/standalone/website.yaml --notify examples/standalone/notify.yaml \
+  --out "$tmp/standalone/generated" > "$tmp/standalone.log" || { echo "✗ render --standalone"; exit 1; }
+tail -n 1 "$tmp/standalone.log" | sed "s|$tmp/||; s/^/  /"
+$PROMTOOL check config "$tmp/standalone/prometheus.yml" > "$tmp/promtool.log" 2>&1 \
+  || { sed 's/^/    /' "$tmp/promtool.log"; echo "✗ promtool check config"; exit 1; }
+echo "  promtool: valid configuration, $(sed -n 's/.*SUCCESS: \([0-9]* rules\) found.*/\1/p' "$tmp/promtool.log")"
+$AMTOOL check-config "$tmp/standalone/generated/alertmanager/alertmanager.yml" > "$tmp/amtool.log" 2>&1 \
+  || { sed 's/^/    /' "$tmp/amtool.log"; echo "✗ amtool check-config (standalone)"; exit 1; }
+echo "  amtool: valid configuration, $(sed -n 's/^ - \([0-9]* receivers\)$/\1/p' "$tmp/amtool.log")"
 
 echo "• experiment exporter"
 "$PY" -I -m py_compile platform/experiments/exporter.py

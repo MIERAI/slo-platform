@@ -6,6 +6,8 @@
                     [--age [--age-key-file <path>]]
   slo-platform check [<dir>]
   slo-platform upgrade --version <ref> [<dir>]
+  slo-platform render --standalone <app.yaml> ... --out <dir> [--notify <file>] [--env <name> ...]
+                    [--prober <host:port>] [--secrets-dir <dir>] [--pyrra <binary>|docker|podman]
 
 The instance repository holds only configuration: platform.yaml, <apps>/<app>/ (app.yaml, manifests, experiments;
 <apps> = instance.apps, default apps), secrets/<cluster>.sops.yaml, .sops.yaml. The platform itself comes from the product repository at product.version.
@@ -13,6 +15,10 @@ The instance repository holds only configuration: platform.yaml, <apps>/<app>/ (
 `check` validates platform.yaml against platform/root/values.schema.json of this product checkout when it exists (the
 same file Helm validates the root chart's values with), else against the built-in SCHEMA below that mirrors it; then
 every app.yaml and every experiment. Needs Python 3.9+ and PyYAML.
+
+`render --standalone` needs no cluster and no instance repository (docs/standalone.md): app.yaml declarations in,
+Prometheus rule files, scrape configuration and Alertmanager's configuration out (scripts/standalone.py; needs helm
+and Pyrra, as a binary or through docker / podman).
 """
 import argparse
 import copy
@@ -366,6 +372,7 @@ SLI_TYPES = {   # SLI type: required fields (docs/app-yaml.md); probe: service+p
 
 TARGET_KEYS = {"name", "port", "path", "interval", "scheme", "address", "environments", "down"}
 IPV4 = re.compile(r"^((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])$")
+HOSTNAME = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9]([-A-Za-z0-9]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([-A-Za-z0-9]{0,61}[A-Za-z0-9])?)*$")
 
 
 def check_env_list(where, se, envs, bad):
@@ -380,8 +387,10 @@ def check_env_list(where, se, envs, bad):
             bad(f"{where}.environments: {e!r} is not an environment")
 
 
-def check_targets(targets, envs, bad):
-    """app.yaml targets (docs/app-yaml.md#targets): metrics endpoints outside the cluster."""
+def check_targets(targets, envs, bad, standalone=False):
+    """app.yaml targets (docs/app-yaml.md#targets): metrics endpoints outside the cluster. standalone (`render
+    --standalone`, docs/standalone.md): the address is what Prometheus dials, so it is required and may be a host
+    name (a compose service); in a cluster it becomes an EndpointSlice, which only takes IP addresses."""
     if targets is None:
         return
     if not isinstance(targets, list) or not targets:
@@ -407,7 +416,10 @@ def check_targets(targets, envs, bad):
             bad(f"{w}.interval: {t['interval']!r} is not a duration (e.g. 30s)")
         if t.get("scheme", "http") not in ("http", "https"):
             bad(f"{w}.scheme: http or https")
-        if "address" in t and not (isinstance(t["address"], str) and IPV4.match(t["address"])):
+        if standalone:
+            if not (isinstance(t.get("address"), str) and HOSTNAME.match(t["address"])):
+                bad(f"{w}.address: a host name or an IPv4 address is required (what Prometheus scrapes)")
+        elif "address" in t and not (isinstance(t["address"], str) and IPV4.match(t["address"])):
             bad(f"{w}.address: an IPv4 address (or leave it out and create the EndpointSlice yourself)")
         check_env_list(w, t.get("environments"), envs, bad)
         down = t.get("down")
@@ -462,17 +474,24 @@ def check_alerts(alerts, envs, bad):
         check_env_list(w, a.get("environments"), envs, bad)
 
 
-def check_app(d, app_dir, problems, rel=None):
+def check_app(d, app_dir, problems, rel=None, standalone=None):
     """One <apps>/<app>/app.yaml (docs/app-yaml.md); rel: its directory as the messages name it (default apps/<app>).
+    standalone: the declaration's file name, for `render --standalone` (docs/standalone.md) — any file name, nothing
+    is deployed (components, services and traffic are not looked at), targets need an address and probes a url.
     Returns {env names}, {slo name: environments or None}."""
     name = os.path.basename(app_dir)
     rel = rel or f"apps/{name}"
-    where = f"{rel}/app.yaml"
+    where = standalone or f"{rel}/app.yaml"
     bad = lambda msg: problems.append(f"{where}: {msg}")   # noqa: E731
     if not isinstance(d, dict):
         bad("not a mapping")
         return set(), {}
-    if d.get("name") != name:
+    if standalone:
+        name = d.get("name")
+        if not isinstance(name, str):
+            bad("name: required")
+            name = ""
+    elif d.get("name") != name:
         bad(f"name {d.get('name')!r} must be the directory name {name!r}")
     if not re.match(NAME, name):
         bad(f"{name!r} is not a DNS label (lower case, digits, '-')")
@@ -494,8 +513,15 @@ def check_app(d, app_dir, problems, rel=None):
                 bad(f"environments[{e['name']}].promotion.from: {frm!r} is not an earlier environment")
             envs.append(e["name"])
     comps = []
-    if not isinstance(d.get("components"), list) or not d["components"]:
-        bad("components: a non-empty list is required")
+    observed = [k for k in ("slos", "targets", "alerts") if d.get(k)]
+    if standalone:
+        if not observed:
+            bad("one of slos, targets, alerts is required")
+    elif d.get("components") in (None, []) and observed:
+        pass   # nothing deployed here: an application that only observes (targets outside the cluster, their SLOs)
+    elif not isinstance(d.get("components"), list) or not d["components"]:
+        bad("components: a non-empty list is required (it may only be left out with slos, targets or alerts: "
+            "an application that deploys nothing and observes something outside the cluster)")
     else:
         for i, c in enumerate(d["components"]):
             if not isinstance(c, dict) or not isinstance(c.get("name"), str) or not re.match(NAME, c["name"]):
@@ -540,7 +566,7 @@ def check_app(d, app_dir, problems, rel=None):
                         bad(f"namespace.labels.{k}: {v!r} is not a valid label value")
                 for k in reserved_metadata(m, kind):
                     bad(f"namespace.{kind}: {k} is set by the platform (it always wins)")
-    for i, s in enumerate(d.get("services") or []):
+    for i, s in enumerate([] if standalone else d.get("services") or []):
         if not isinstance(s, dict) or s.get("component") not in comps:
             bad(f"services[{i}]: component {s.get('component') if isinstance(s, dict) else s!r} is not a component")
     slos = {}
@@ -564,7 +590,8 @@ def check_app(d, app_dir, problems, rel=None):
             else:
                 missing = [k for k in SLI_TYPES[t] if k not in sli]
                 if t == "probe" and "url" not in sli:
-                    missing = [k for k in ("service", "port", "path") if k not in sli]
+                    missing = ["url (no Service to resolve outside a cluster)"] if standalone else \
+                        [k for k in ("service", "port", "path") if k not in sli]
                 if t == "ratio":
                     missing = [f"{k}.metric" for k in ("errors", "total")
                                if not isinstance(sli.get(k), dict) or "metric" not in sli[k]]
@@ -580,9 +607,9 @@ def check_app(d, app_dir, problems, rel=None):
                     if e not in envs:
                         bad(f"slos[{sn}].environments: {e!r} is not an environment")
         slos[sn] = set(se) if se else None
-    check_targets(d.get("targets"), envs, bad)
+    check_targets(d.get("targets"), envs, bad, standalone=bool(standalone))
     check_alerts(d.get("alerts"), envs, bad)
-    t = d.get("traffic")
+    t = None if standalone else d.get("traffic")
     if t is not None:
         if not isinstance(t, dict):
             bad("traffic: a mapping")
@@ -1102,6 +1129,62 @@ def upgrade(instance, version, say=print):
     say(f"product.version: {old} → {version} ({pf}); run `slo-platform check`, commit and push: Argo CD follows")
 
 
+def render_standalone(files, out, notify_file=None, envs=None, say=print, **options):
+    """`render --standalone` (docs/standalone.md): validate the declarations, then scripts/standalone.py. Returns
+    the problems (empty: rendered)."""
+    problems, apps, seen = [], [], {}
+    for f in files:
+        d = load_yaml(f, problems)
+        if d is None:
+            continue
+        n = len(problems)
+        known, _ = check_app(d, os.path.dirname(os.path.abspath(f)), problems, standalone=f)
+        if len(problems) > n:
+            continue
+        if d["name"] in seen:
+            problems.append(f"{f}: name {d['name']} is also {seen[d['name']]}'s")
+        seen[d["name"]] = f
+        apps.append((d, f, known))
+    for e in envs or []:
+        if apps and not any(e in known for _, _, known in apps):
+            problems.append(f"--env {e}: no declaration has this environment")
+    notify = None
+    if notify_file:
+        n = load_yaml(notify_file, problems)
+        if n is not None and (not isinstance(n, dict) or not isinstance(n.get("notify"), dict)
+                              or set(n) - {"notify", "language", "timezone"}):
+            problems.append(f"{notify_file}: a mapping with notify (as in platform.yaml, docs/configuration.md#notify) "
+                            "and optionally language, timezone")
+        elif n is not None:
+            notify = (n, notify_file)
+    if problems:
+        return problems
+    sys.path.insert(0, os.path.join(PRODUCT, "scripts"))
+    import standalone
+    try:
+        written = standalone.render([(d, f) for d, f, _ in apps], out, envs=envs, notify=notify, product=PRODUCT,
+                                    **{k: v for k, v in options.items() if v})
+    except standalone.Error as e:
+        return [str(e)]
+    for w in written:
+        say(f"  {os.path.join(out, w)}")
+    if notify:
+        keys = notify_secret_keys(notify[0]["notify"])
+        for i, r in enumerate(notify[0]["notify"].get("routes") or []):
+            for j, x in enumerate(r.get("receivers") or [] if isinstance(r, dict) else []):
+                for field, default, *cond in NOTIFY_SECRETS.get(x.get("type"), []) if isinstance(x, dict) else []:
+                    key = x.get(field, default)
+                    if key and (not cond or cond[0](x)):
+                        keys.setdefault(str(key), f"notify.routes[{i}].receivers[{j}] ({x.get('type')})")
+        if keys:
+            d = options.get("secrets_dir") or standalone.SECRETS_DIR
+            say(f"Alertmanager reads the receivers' secrets from files, one per key: {', '.join(f'{d}/{k}' for k in sorted(keys))}")
+    else:
+        say("no --notify: no Alertmanager configuration (the alerts fire, nobody is told)")
+    say(f"✓ {len(apps)} declaration(s) rendered to {out}")
+    return []
+
+
 # ---------------------------------------------------------------- CLI
 
 def main(argv=None):
@@ -1128,6 +1211,18 @@ def main(argv=None):
     p = sub.add_parser("upgrade", help="set product.version")
     p.add_argument("--version", required=True)
     p.add_argument("dir", nargs="?", default=".")
+    p = sub.add_parser("render", help="render declarations for a Prometheus outside a cluster (docs/standalone.md)")
+    p.add_argument("--standalone", action="store_true", required=True,
+                   help="plain Prometheus rule files, scrape configuration and Alertmanager's configuration")
+    p.add_argument("files", nargs="+", metavar="app.yaml", help="declarations (docs/app-yaml.md: slos, targets, alerts)")
+    p.add_argument("--out", required=True, help="output directory (its rules/, scrape/ and alertmanager/ are replaced)")
+    p.add_argument("--notify", metavar="FILE", help="a file with notify: (as in platform.yaml), optionally language")
+    p.add_argument("--env", action="append", metavar="NAME", help="only this environment (repeatable; default: all)")
+    p.add_argument("--prober", metavar="HOST:PORT", help="the blackbox exporter of probe SLOs (default blackbox-exporter:9115)")
+    p.add_argument("--secrets-dir", metavar="DIR",
+                   help="where Alertmanager finds the receivers' secrets, one file per key (default /etc/alertmanager/secrets)")
+    p.add_argument("--pyrra", metavar="BINARY|docker|podman",
+                   help="how to run Pyrra's rule generator (default: $PYRRA, pyrra on PATH, docker, podman)")
     # -- experiments (P6): only a front for scripts/generate-experiments.py of this product checkout
     p = sub.add_parser("experiments", help="generate fault experiments from the SLOs (generate) or gate coverage (check)")
     p.add_argument("action", choices=["generate", "check"])
@@ -1164,6 +1259,12 @@ def main(argv=None):
             print(f"✓ platform.yaml, {n} application(s), {x} experiment(s)")
         elif a.cmd == "upgrade":
             upgrade(a.dir, a.version)
+        elif a.cmd == "render":
+            problems = render_standalone(a.files, a.out, a.notify, a.env, prober=a.prober, secrets_dir=a.secrets_dir,
+                                         pyrra=a.pyrra)
+            if problems:
+                print("\n".join(f"✗ {p}" for p in problems), file=sys.stderr)
+                return 1
     except (RuntimeError, ValueError, OSError) as e:
         print(f"✗ {e}", file=sys.stderr)
         return 1

@@ -19,6 +19,10 @@ fires when it should — and that normal traffic pages nobody.
 experiment proves that an outage pages in time — about 30 minutes, most of it waiting.
 `scripts/e2e.sh` runs the same path unattended (CI: weekly and on every release).
 
+**No cluster?** [docs/standalone.md](docs/standalone.md): `slo-platform render --standalone` turns the same
+declarations into plain Prometheus rule files, scrape configuration and an Alertmanager configuration — for one
+machine, docker compose, any Prometheus (without the fault experiments, which need a cluster).
+
 ## Why
 
 SLO tools generate alert rules (Pyrra, Sloth). Nothing tells you whether those rules would actually fire during a real
